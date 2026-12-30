@@ -7,14 +7,6 @@ div.dialog {
   padding: 19px 24px 22px;
 }
 
-.dialog.dialogBilling {
-  height: 640px;
-}
-
-.dialog.dialogInterface {
-  height: 660px;
-}
-
 .dialogMain {
   display: flex;
   flex: 1;

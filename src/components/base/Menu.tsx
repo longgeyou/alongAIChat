@@ -2,14 +2,20 @@ import clsx from 'clsx'
 import { useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useAnchoredPosition, useDismiss } from './anchored.js'
+import { IconCheckOutline16 } from './icons.js'
 import styles from './Menu.module.css'
 
 export type MenuOption = {
   key: string
   label: string
-  icon: ReactNode
+  icon?: ReactNode
   danger?: boolean
-  onSelect: () => void
+  checked?: boolean
+  disabled?: boolean
+  /** 分组标题：不可点击、不触发菜单关闭 */
+  heading?: boolean
+  dividerBefore?: boolean
+  onSelect?: () => void
 }
 
 /** 点击触发，向下展开；点外部或 Esc 关闭 */
@@ -42,20 +48,45 @@ export const Menu = ({
               style={position ?? undefined}
               role="menu"
             >
-              {options.map((option) => (
-                <div
-                  key={option.key}
-                  role="menuitem"
-                  className={clsx(styles.option, option.danger && styles.danger)}
-                  onClick={() => {
-                    setOpen(false)
-                    option.onSelect()
-                  }}
-                >
-                  <span className={styles.icon}>{option.icon}</span>
-                  {option.label}
-                </div>
-              ))}
+              {options.map((option) =>
+                option.heading ? (
+                  <div
+                    key={option.key}
+                    className={clsx(styles.heading, option.dividerBefore && styles.divider)}
+                  >
+                    {option.label}
+                  </div>
+                ) : (
+                  <div
+                    key={option.key}
+                    role="menuitem"
+                    aria-checked={option.checked}
+                    aria-disabled={option.disabled}
+                    className={clsx(
+                      styles.option,
+                      option.danger && styles.danger,
+                      option.checked && styles.checked,
+                      option.disabled && styles.disabled,
+                      option.dividerBefore && styles.divider
+                    )}
+                    onClick={() => {
+                      if (option.disabled) {
+                        return
+                      }
+                      setOpen(false)
+                      option.onSelect?.()
+                    }}
+                  >
+                    <span className={styles.icon}>{option.icon}</span>
+                    <span className={styles.label}>{option.label}</span>
+                    {option.checked ? (
+                      <span className={styles.check}>
+                        <IconCheckOutline16 />
+                      </span>
+                    ) : null}
+                  </div>
+                )
+              )}
             </div>,
             document.body
           )

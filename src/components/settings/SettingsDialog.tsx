@@ -107,11 +107,7 @@ const SettingsContent = ({
       <Modal
         title={t('settings')}
         closable
-        className={clsx(
-          styles.dialog,
-          section === 'billing' && styles.dialogBilling,
-          section === 'interface' && styles.dialogInterface
-        )}
+        className={styles.dialog}
         mainClassName={styles.dialogMain}
         onClose={() => {
           if (!historyDelete.busy) {
@@ -391,16 +387,6 @@ const ImportConfirm = ({
 
 const themeOptions: { value: ThemePreference; label: TranslationKey; icon: ReactNode }[] = [
   {
-    value: 'pixel',
-    label: 'avatarMenuSettingsDialogThemeSelectPixelOption',
-    icon: <PixelCat size={18} />,
-  },
-  {
-    value: 'cyber',
-    label: 'avatarMenuSettingsDialogThemeSelectCyberOption',
-    icon: <IconBoltOutline16 />,
-  },
-  {
     value: 'light',
     label: 'avatarMenuSettingsDialogThemeSelectLightOption',
     icon: <IconLightOutline16 />,
@@ -411,6 +397,16 @@ const themeOptions: { value: ThemePreference; label: TranslationKey; icon: React
     icon: <IconDarkOutline16 />,
   },
   {
+    value: 'pixel',
+    label: 'avatarMenuSettingsDialogThemeSelectPixelOption',
+    icon: <PixelCat size={18} />,
+  },
+  {
+    value: 'cyber',
+    label: 'avatarMenuSettingsDialogThemeSelectCyberOption',
+    icon: <IconBoltOutline16 />,
+  },
+  {
     value: 'system',
     label: 'avatarMenuSettingsDialogThemeSelectSystemOption',
     icon: <IconFollowsystemOutline16 />,
@@ -418,7 +414,7 @@ const themeOptions: { value: ThemePreference; label: TranslationKey; icon: React
 ]
 
 /**
- * 主题项：像素猫头（默认）、赛博朋克、浅色、深色、跟随系统五个选块。
+ * 主题项：浅色、深色、像素猫头（默认）、赛博朋克、跟随系统五个选块。
  * 与下方语言选项连续排列。
  */
 const ThemeSetting = () => {

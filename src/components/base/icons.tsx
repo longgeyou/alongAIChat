@@ -623,3 +623,140 @@ export const IconToastError16 = () => (
     />
   </svg>
 )
+
+/** 多选会话 */
+export const IconSelectOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <rect x="2" y="2" width="12" height="12" rx="3" stroke="currentColor" strokeWidth="1.4" />
+    <path
+      d="M5.2 8.1L7.1 10L10.9 6.2"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+)
+
+/** 视图选项 */
+export const IconSlidersOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path
+      d="M2.5 5H6M9.5 5H13.5M2.5 11H4.5M8 11H13.5"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+    />
+    <circle cx="7.8" cy="5" r="1.7" stroke="currentColor" strokeWidth="1.4" />
+    <circle cx="6.3" cy="11" r="1.7" stroke="currentColor" strokeWidth="1.4" />
+  </svg>
+)
+
+/** 添加分组 / 子分组 */
+export const IconFolderPlusOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path
+      d="M1.9 4.2C1.9 3.54 2.44 3 3.1 3H6L7.4 4.6H12.9C13.56 4.6 14.1 5.14 14.1 5.8V12C14.1 12.66 13.56 13.2 12.9 13.2H3.1C2.44 13.2 1.9 12.66 1.9 12V4.2Z"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinejoin="round"
+    />
+    <path
+      d="M8 7.2V10.4M6.4 8.8H9.6"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+    />
+  </svg>
+)
+
+/** 展开的分组 */
+export const IconFolderOpenOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path
+      d="M1.9 4.2C1.9 3.54 2.44 3 3.1 3H6L7.4 4.6H12.9C13.56 4.6 14.1 5.14 14.1 5.8V7H4.1L1.9 12V4.2Z"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinejoin="round"
+    />
+    <path
+      d="M1.9 12L4.2 7.2H14.2L12 12C11.8 12.8 11.2 13.2 10.4 13.2H3.1C2.4 13.2 1.9 12.7 1.9 12Z"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinejoin="round"
+    />
+  </svg>
+)
+
+export const IconListOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path
+      d="M5.5 4H13.5M5.5 8H13.5M5.5 12H13.5"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+    />
+    <circle cx="2.7" cy="4" r="1" fill="currentColor" />
+    <circle cx="2.7" cy="8" r="1" fill="currentColor" />
+    <circle cx="2.7" cy="12" r="1" fill="currentColor" />
+  </svg>
+)
+
+export const IconSortOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path
+      d="M5 3V13M5 3L2.5 5.5M5 3L7.5 5.5M11 13V3M11 13L8.5 10.5M11 13L13.5 10.5"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+)
+
+export const IconClockOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <circle cx="8" cy="8" r="5.8" stroke="currentColor" strokeWidth="1.4" />
+    <path
+      d="M8 4.8V8L10.2 9.4"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+)
+
+export const IconFilterOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path
+      d="M2.2 3.5H13.8L9.4 8.6V12.4L6.6 13.8V8.6L2.2 3.5Z"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinejoin="round"
+    />
+  </svg>
+)
+
+/** 功能入口（插件） */
+export const IconPluginOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <path
+      d="M6.2 2.2V5M9.8 2.2V5M3.9 5.2H12.1V8.2C12.1 10.5 10.3 12.3 8 12.3C5.7 12.3 3.9 10.5 3.9 8.2V5.2ZM8 12.3V14"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+)
+
+/** 更多功能 */
+export const IconGridOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <rect x="2.2" y="2.2" width="4.4" height="4.4" rx="1.2" stroke="currentColor" strokeWidth="1.4" />
+    <rect x="9.4" y="2.2" width="4.4" height="4.4" rx="1.2" stroke="currentColor" strokeWidth="1.4" />
+    <rect x="2.2" y="9.4" width="4.4" height="4.4" rx="1.2" stroke="currentColor" strokeWidth="1.4" />
+    <rect x="9.4" y="9.4" width="4.4" height="4.4" rx="1.2" stroke="currentColor" strokeWidth="1.4" />
+  </svg>
+)
