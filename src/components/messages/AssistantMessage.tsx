@@ -4,8 +4,6 @@ import { memo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
   IconBranchOutline16,
-  IconClockOutline16,
-  IconCoinOutline16,
   IconRefreshOutline16,
   IconUsageOutline16,
   IconWarningOutline16,
@@ -14,7 +12,6 @@ import { useSettings } from '../../services/settings.js'
 import {
   cacheHitRate,
   costForMessage,
-  formatCost,
   formatPercent,
   formatTokens,
   useBilling,
@@ -216,7 +213,12 @@ const ResponseMetrics = ({ message }: { message: AssistantMessageType }) => {
   const model = message.responseModel ?? message.model ?? t('metaUnknownModel')
   const usage = message.usage
   const cost = costForMessage(message, { prices, periodMode, schedule })
-  const costText = cost ? formatCost(cost.total, locale) : null
+  const costText = cost
+    ? `￥${new Intl.NumberFormat(locale, {
+        minimumFractionDigits: 4,
+        maximumFractionDigits: 4,
+      }).format(cost.total)}`
+    : null
   const cached = usage ? usage.cache_creation_input_tokens + usage.cache_read_input_tokens : 0
   const input = usage?.input_tokens ?? 0
   const output = usage?.output_tokens ?? 0
@@ -257,15 +259,9 @@ const ResponseMetrics = ({ message }: { message: AssistantMessageType }) => {
         </button>
       </span>
       <span className={styles.metric}>
-        <span className={styles.metricIcon}>
-          <IconCoinOutline16 />
-        </span>
         <span className={styles.metricValue}>{costText ?? '—'}</span>
       </span>
       <span className={styles.metric}>
-        <span className={styles.metricIcon}>
-          <IconClockOutline16 />
-        </span>
         <time className={styles.metricValue} dateTime={createdAt.toISOString()}>
           {timeText}
         </time>

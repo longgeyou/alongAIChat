@@ -92,6 +92,7 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
     side: 'top',
     align: 'end',
     offset: 8,
+    measureKey: modelMenuView,
   })
   const closeModelMenu = () => {
     setModelMenuOpen(false)
@@ -387,10 +388,7 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
         ? createPortal(
             <div
               ref={modelFloatingRef}
-              className={clsx(
-                styles.modelMenu,
-                modelMenuView === 'advanced' && styles.modelMenuWide
-              )}
+              className={styles.modelMenu}
               style={modelMenuPosition ?? { top: 0, left: 0, visibility: 'hidden' }}
               role="menu"
             >
@@ -432,76 +430,53 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
                     </span>
                   </button>
                 </>
-              ) : (
-                <>
-                  <div className={styles.modelMenuHeader}>
+              ) : modelMenuView === 'model' ? (
+                <div className={styles.modelMenuList}>
+                  {MODELS.map((item) => (
                     <button
+                      key={item}
                       type="button"
-                      className={styles.modelMenuBack}
-                      aria-label={t('back')}
-                      onClick={() => setModelMenuView('root')}
+                      role="menuitem"
+                      className={clsx(
+                        styles.modelMenuRow,
+                        model === item && styles.modelMenuRowActive
+                      )}
+                      onClick={() => {
+                        setModel(item)
+                        if (item === 'deepseek-v4-pro') {
+                          setSearch(false)
+                        }
+                        closeModelMenu()
+                      }}
                     >
-                      <span className={styles.modelMenuBackIcon}>
-                        <IconChevronRightOutline14 />
-                      </span>
+                      <span>{MODEL_LABELS[item]}</span>
+                      {model === item ? <IconCheckOutline16 /> : null}
                     </button>
-                    <span className={styles.modelMenuTitle}>
-                      {modelMenuView === 'model'
-                        ? t('modelMenuModel')
-                        : modelMenuView === 'effort'
-                          ? t('modelMenuReasoning')
-                          : t('modelMenuAdvanced')}
-                    </span>
-                  </div>
-                  {modelMenuView === 'model' ? (
-                    <div className={styles.modelMenuList}>
-                      {MODELS.map((item) => (
-                        <button
-                          key={item}
-                          type="button"
-                          role="menuitem"
-                          className={clsx(
-                            styles.modelMenuRow,
-                            model === item && styles.modelMenuRowActive
-                          )}
-                          onClick={() => {
-                            setModel(item)
-                            if (item === 'deepseek-v4-pro') {
-                              setSearch(false)
-                            }
-                            closeModelMenu()
-                          }}
-                        >
-                          <span>{MODEL_LABELS[item]}</span>
-                          {model === item ? <IconCheckOutline16 /> : null}
-                        </button>
-                      ))}
-                    </div>
-                  ) : modelMenuView === 'effort' ? (
-                    <div className={styles.modelMenuList}>
-                      {REASONING_OPTIONS.map((item) => (
-                        <button
-                          key={item}
-                          type="button"
-                          role="menuitem"
-                          className={clsx(
-                            styles.modelMenuRow,
-                            reasoningEffort === item && styles.modelMenuRowActive
-                          )}
-                          onClick={() => {
-                            setReasoningEffort(item)
-                            closeModelMenu()
-                          }}
-                        >
-                          <span>{effortLabel(item)}</span>
-                          {reasoningEffort === item ? <IconCheckOutline16 /> : null}
-                        </button>
-                      ))}
-                    </div>
-                  ) : (
-                    <AdvancedParameters />
-                  )}
-                </>
+                  ))}
+                </div>
+              ) : modelMenuView === 'effort' ? (
+                <div className={styles.modelMenuList}>
+                  {REASONING_OPTIONS.map((item) => (
+                    <button
+                      key={item}
+                      type="button"
+                      role="menuitem"
+                      className={clsx(
+                        styles.modelMenuRow,
+                        reasoningEffort === item && styles.modelMenuRowActive
+                      )}
+                      onClick={() => {
+                        setReasoningEffort(item)
+                        closeModelMenu()
+                      }}
+                    >
+                      <span>{effortLabel(item)}</span>
+                      {reasoningEffort === item ? <IconCheckOutline16 /> : null}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <AdvancedParameters />
               )}
             </div>,
             document.body
@@ -593,7 +568,10 @@ const AdvancedParameters = () => {
           />
         </label>
         <label className={styles.parameterField}>
-          <span className={styles.parameterLabel}>{t('temperatureLabel')}</span>
+          <span className={styles.parameterLabelRow}>
+            <span className={styles.parameterLabel}>{t('temperatureLabel')}</span>
+            <span className={styles.parameterRange}>{t('temperatureRange')}</span>
+          </span>
           <input
             className={clsx(styles.parameterControl, temperatureInvalid && styles.parameterInvalid)}
             type="number"
@@ -616,13 +594,6 @@ const AdvancedParameters = () => {
         <div className={styles.parameterNotice}>{t('proModelNotice')}</div>
       ) : null}
       <div className={styles.parameterFooter}>
-        <span className={styles.parameterHint}>
-          {maxTokensInvalid
-            ? t('maxTokensInvalid')
-            : temperatureInvalid
-              ? t('temperatureInvalid')
-              : t('parametersHint')}
-        </span>
         <button type="button" className={styles.parameterReset} onClick={reset}>
           {t('resetParameters')}
         </button>

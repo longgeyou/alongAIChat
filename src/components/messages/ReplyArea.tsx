@@ -65,9 +65,33 @@ export const ReplyArea = memo(function ReplyArea({
   hasResponse: boolean
 }) {
   useTranslate()
-  const [open, setOpen] = useState(true)
+  const [open, setOpen] = useState(streaming)
   const titleActive = streaming && !hasResponse
   useTicker(titleActive, 1000)
+  const hasThinkingStep = view.steps.some((step) => step.type === 'thinking')
+  const thinkingActive = view.steps.some(
+    (step) =>
+      step.type === 'thinking' &&
+      step.blocks.some(
+        (block) =>
+          block.elapsedSeconds === undefined &&
+          block.startedAt !== undefined &&
+          block.endedAt === undefined
+      )
+  )
+  // 思考完成（进入回答阶段）或整轮回复结束后自动收起思考内容；重新打开会话时默认收起。
+  const thinkingFinished =
+    (hasThinkingStep || Boolean(message.thinking)) && !thinkingActive
+  const answerStarted = hasResponse || view.answer !== null
+  useEffect(() => {
+    if (!streaming) {
+      setOpen(false)
+      return
+    }
+    if (thinkingFinished && answerStarted) {
+      setOpen(false)
+    }
+  }, [streaming, thinkingFinished, answerStarted])
   if (view.steps.length === 0 && !(message.thinking && streaming)) {
     return null
   }

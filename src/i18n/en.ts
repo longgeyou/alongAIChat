@@ -290,6 +290,7 @@ export const en = {
   maxTokensPlaceholder: 'Server default',
   maxTokensInvalid: 'Enter an integer from 1 to 393216.',
   temperatureLabel: 'Temperature',
+  temperatureRange: '0–2',
   temperaturePlaceholder: 'Server default',
   temperatureInvalid: 'Enter a value from 0 to 2.',
   responseInfo: 'Response details',

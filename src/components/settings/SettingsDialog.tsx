@@ -13,7 +13,7 @@ import {
   IconSettingsOutline16,
   IconUploadOutline14,
 } from '../base/icons.js'
-import { PixelCat } from '../base/PixelCat.js'
+import { ElegantCat } from '../base/PixelCat.js'
 import { BrandMark } from '../base/BrandMark.js'
 import {
   BRAND_COLORS,
@@ -399,7 +399,7 @@ const themeOptions: { value: ThemePreference; label: TranslationKey; icon: React
   {
     value: 'pixel',
     label: 'avatarMenuSettingsDialogThemeSelectPixelOption',
-    icon: <PixelCat size={18} />,
+    icon: <ElegantCat size={18} />,
   },
   {
     value: 'cyber',
@@ -414,7 +414,7 @@ const themeOptions: { value: ThemePreference; label: TranslationKey; icon: React
 ]
 
 /**
- * 主题项：浅色、深色、像素猫头（默认）、赛博朋克、跟随系统五个选块。
+ * 主题项：浅色、深色、优雅猫（默认）、赛博朋克、跟随系统五个选块。
  * 与下方语言选项连续排列。
  */
 const ThemeSetting = () => {

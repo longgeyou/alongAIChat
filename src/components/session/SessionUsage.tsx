@@ -224,6 +224,10 @@ export const SessionUsage = ({ session }: { session: Session }) => {
   const tokensSummary = `${compactTokens(data.tokens)} tok · ${t('sessionCacheHit')} ${compactPercent(data.hitRate)}`
   const contextSummary = `${Math.round(contextPercent)}%`
   const billingSummary = formatCost(data.cost, locale)
+  const billingPlain = new Intl.NumberFormat(locale, {
+    minimumFractionDigits: 4,
+    maximumFractionDigits: 4,
+  }).format(data.cost)
 
   return (
     <div className={styles.sessionUsage}>
@@ -369,7 +373,7 @@ export const SessionUsage = ({ session }: { session: Session }) => {
             <span className={styles.statIcon}>
               <IconCoinOutline16 />
             </span>
-            <span>{billingSummary}</span>
+            <span>{billingPlain}</span>
           </>
         }
       >
