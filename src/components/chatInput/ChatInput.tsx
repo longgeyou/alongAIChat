@@ -81,13 +81,17 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   const provider = useSettings((state) => state.provider)
   const ollamaModel = useSettings((state) => state.ollamaModel)
   const ollamaThink = useSettings((state) => state.ollamaThink)
+  const ollamaDisabled = useSettings((state) => state.ollamaDisabled)
   const search = useSettings((state) => state.search)
-  const usingOllama = provider === 'ollama'
+  const usingOllama = provider === 'ollama' && !ollamaDisabled
+  const ollamaFileToolEnabled = useSettings((state) => state.ollamaFileToolEnabled)
   const serverToolsUnavailable = usingOllama || model === 'deepseek-v4-pro'
-  const attachmentsUnavailable = serverToolsUnavailable
-  const attachmentsUnavailableText = usingOllama
-    ? t('attachmentsUnavailableOllama')
-    : t('attachmentsUnavailablePro')
+  const attachmentsUnavailable = usingOllama
+    ? !ollamaFileToolEnabled
+    : model === 'deepseek-v4-pro'
+  const attachmentsUnavailableText = t(
+    usingOllama ? 'attachmentsUnavailableOllamaTool' : 'attachmentsUnavailablePro'
+  )
   const searchUnavailableText = usingOllama
     ? t('searchUnavailableOllama')
     : t('searchUnavailablePro')
@@ -95,9 +99,13 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   const [modelMenuView, setModelMenuView] = useState<
     'root' | 'model' | 'effort' | 'advanced' | 'local'
   >('root')
+  const menuView = ollamaDisabled && modelMenuView === 'local' ? 'root' : modelMenuView
   const [localOverview, setLocalOverview] = useState<OllamaOverview | null>(null)
   const [localLoading, setLocalLoading] = useState(false)
   const openLocalModels = () => {
+    if (useSettings.getState().ollamaDisabled) {
+      return
+    }
     setModelMenuView('local')
     setLocalLoading(true)
     void fetchOllamaOverview()
@@ -123,6 +131,11 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
     setModelMenuView('root')
   }
   useDismiss(modelMenuOpen, [modelAnchorRef, modelFloatingRef], closeModelMenu)
+  useEffect(() => {
+    if (ollamaDisabled && modelMenuView === 'local') {
+      setModelMenuView('root')
+    }
+  }, [ollamaDisabled, modelMenuView])
   const effortLabel = (effort: ReasoningEffort) =>
     t(
       effort === 'none'
@@ -163,24 +176,31 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
       return
     }
     if (attachmentsUnavailable) {
-      showToast({ key: usingOllama ? 'attachmentsUnavailableOllama' : 'attachmentsUnavailablePro' })
+      showToast({
+        key: usingOllama ? 'attachmentsUnavailableOllamaTool' : 'attachmentsUnavailablePro',
+      })
       return
     }
-    if (useChatStore.getState().importingHistory || !ensureApiKey()) {
+    if (useChatStore.getState().importingHistory || (!usingOllama && !ensureApiKey())) {
       return
     }
-    const error = addDraftFiles(sessionId, files, useSettings.getState().apiKey ?? '')
+    const error = addDraftFiles(
+      sessionId,
+      files,
+      useSettings.getState().apiKey ?? '',
+      usingOllama
+    )
     if (error) {
       showToast(error)
     }
   }
   const retryFile = useCallback(
     (id: string) => {
-      if (!useChatStore.getState().importingHistory && ensureApiKey()) {
-        retryDraftAttachment(sessionId, id, useSettings.getState().apiKey ?? '')
+      if (!useChatStore.getState().importingHistory && (usingOllama || ensureApiKey())) {
+        retryDraftAttachment(sessionId, id, useSettings.getState().apiKey ?? '', usingOllama)
       }
     },
-    [sessionId]
+    [sessionId, usingOllama]
   )
   const removeFile = useCallback(
     (id: string) => {
@@ -228,7 +248,9 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
 
   const send = () => {
     if (attachmentsBlocked) {
-      showToast({ key: usingOllama ? 'attachmentsUnavailableOllama' : 'attachmentsUnavailablePro' })
+      showToast({
+        key: usingOllama ? 'attachmentsUnavailableOllamaTool' : 'attachmentsUnavailablePro',
+      })
       return
     }
     if (
@@ -327,7 +349,7 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
             icon={<IconPaperclipOutline16 />}
             tooltip={attachmentsUnavailable ? attachmentsUnavailableText : t('uploadFile')}
             disabled={importingHistory || attachmentsUnavailable}
-            onClick={() => ensureApiKey() && fileInputRef.current?.click()}
+            onClick={() => (usingOllama || ensureApiKey()) && fileInputRef.current?.click()}
           />
           <input
             ref={fileInputRef}
@@ -389,7 +411,11 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
               {usingOllama ? ollamaModel || t('modelMenuLocalModel') : MODEL_LABELS[model]}
             </span>
             <span className={styles.modelTriggerEffort}>
-              {usingOllama ? t('providerOllamaTag') : effortLabel(reasoningEffort)}
+              {usingOllama
+                ? ollamaThink
+                  ? t('ollamaThinkOn')
+                  : t('ollamaThinkOff')
+                : effortLabel(reasoningEffort)}
             </span>
             <span className={styles.modelTriggerArrow}>
               <IconChevronDownOutline14 />
@@ -428,7 +454,7 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
               style={modelMenuPosition ?? { top: 0, left: 0, visibility: 'hidden' }}
               role="menu"
             >
-              {modelMenuView === 'root' ? (
+              {menuView === 'root' ? (
                 <>
                   <div className={styles.modelMenuSection}>{t('providerDeepseek')}</div>
                   <button
@@ -466,38 +492,42 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
                       <IconChevronRightOutline14 />
                     </span>
                   </button>
-                  <div className={styles.modelMenuSection}>{t('providerOllama')}</div>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className={styles.modelMenuRow}
-                    onClick={openLocalModels}
-                  >
-                    <span>{t('modelMenuLocalModel')}</span>
-                    <span className={styles.modelMenuValue}>
-                      {ollamaModel || t('modelMenuNotSelected')}
-                      <IconChevronRightOutline14 />
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className={clsx(styles.modelMenuRow, styles.modelMenuRowSwitch)}
-                    onClick={() => setOllamaThink(!ollamaThink)}
-                  >
-                    <span>{t('modelMenuThink')}</span>
-                    <span
-                      className={clsx(
-                        styles.modelMenuSwitch,
-                        ollamaThink && styles.modelMenuSwitchOn
-                      )}
-                      aria-hidden="true"
-                    >
-                      <span />
-                    </span>
-                  </button>
+                  {!ollamaDisabled ? (
+                    <>
+                      <div className={styles.modelMenuSection}>{t('providerOllama')}</div>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className={styles.modelMenuRow}
+                        onClick={openLocalModels}
+                      >
+                        <span>{t('modelMenuLocalModel')}</span>
+                        <span className={styles.modelMenuValue}>
+                          {ollamaModel || t('modelMenuNotSelected')}
+                          <IconChevronRightOutline14 />
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className={clsx(styles.modelMenuRow, styles.modelMenuRowSwitch)}
+                        onClick={() => setOllamaThink(!ollamaThink)}
+                      >
+                        <span>{t('modelMenuThink')}</span>
+                        <span
+                          className={clsx(
+                            styles.modelMenuSwitch,
+                            ollamaThink && styles.modelMenuSwitchOn
+                          )}
+                          aria-hidden="true"
+                        >
+                          <span />
+                        </span>
+                      </button>
+                    </>
+                  ) : null}
                 </>
-              ) : modelMenuView === 'model' ? (
+              ) : menuView === 'model' ? (
                 <div className={styles.modelMenuList}>
                   {MODELS.map((item) => (
                     <button
@@ -522,7 +552,7 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
                     </button>
                   ))}
                 </div>
-              ) : modelMenuView === 'effort' ? (
+              ) : menuView === 'effort' ? (
                 <div className={styles.modelMenuList}>
                   {REASONING_OPTIONS.map((item) => (
                     <button
@@ -543,7 +573,7 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
                     </button>
                   ))}
                 </div>
-              ) : modelMenuView === 'local' ? (
+              ) : menuView === 'local' ? (
                 <div className={styles.modelMenuList}>
                   {localLoading ? (
                     <div className={styles.modelMenuStatus}>{t('localModelsLoading')}</div>

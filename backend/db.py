@@ -12,7 +12,7 @@ from typing import Iterator
 
 from . import config
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -71,6 +71,8 @@ CREATE TABLE IF NOT EXISTS messages (
   stop_details TEXT,
   error TEXT,
   usage TEXT,
+  first_token_at INTEGER,
+  generation_ms REAL,
   seq INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, seq);
@@ -183,6 +185,11 @@ def init_db() -> None:
     try:
         conn.execute("PRAGMA journal_mode = WAL")
         conn.executescript(SCHEMA)
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(messages)").fetchall()}
+        if "first_token_at" not in columns:
+            conn.execute("ALTER TABLE messages ADD COLUMN first_token_at INTEGER")
+        if "generation_ms" not in columns:
+            conn.execute("ALTER TABLE messages ADD COLUMN generation_ms REAL")
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         conn.commit()
     finally:

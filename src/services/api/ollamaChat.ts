@@ -4,9 +4,18 @@ import { readMessageEvent } from './parseEvent.js'
 import { readServerSentEvents } from './sse.js'
 import type { MessageStreamEvent } from './types.js'
 
+export type OllamaChatFileRef = {
+  id: string
+  name: string
+  isImage?: boolean
+  mimeType?: string
+}
+
 export type OllamaChatMessage = {
   role: 'system' | 'user' | 'assistant'
   content: string
+  /** 本地附件引用：后端据此解析本机存储的文件（用于文件读取工具 / 视觉输入） */
+  files?: OllamaChatFileRef[]
 }
 
 export type OllamaChatRequest = {

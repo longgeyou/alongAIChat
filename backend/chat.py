@@ -329,8 +329,9 @@ def _save_session(conn, user_id: str, session: dict[str, Any], billing: dict[str
                 INSERT INTO messages(
                   id, session_id, role, parent_id, selected_child_id, created_at, finished_at,
                   provider, model, response_model, thinking, reasoning_effort, max_tokens, temperature,
-                  search, prefix, latest_reminder, status, stop_reason, stop_details, error, usage, seq
-                ) VALUES(?, ?, 'assistant', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  search, prefix, latest_reminder, status, stop_reason, stop_details, error, usage,
+                  first_token_at, generation_ms, seq
+                ) VALUES(?, ?, 'assistant', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     message_id,
@@ -358,6 +359,8 @@ def _save_session(conn, user_id: str, session: dict[str, Any], billing: dict[str
                     if message.get("error") is not None
                     else None,
                     json.dumps(usage, ensure_ascii=False) if usage is not None else None,
+                    message.get("firstTokenAt") if isinstance(message.get("firstTokenAt"), (int, float)) else None,
+                    message.get("generationMs") if isinstance(message.get("generationMs"), (int, float)) else None,
                     seq,
                 ),
             )
@@ -521,6 +524,8 @@ def load_session(user_id: str, session_id: str) -> dict[str, Any] | None:
                 ("temperature", "temperature"),
                 ("latestReminder", "latest_reminder"),
                 ("stopReason", "stop_reason"),
+                ("firstTokenAt", "first_token_at"),
+                ("generationMs", "generation_ms"),
             ):
                 value = row[column]
                 if value is not None:

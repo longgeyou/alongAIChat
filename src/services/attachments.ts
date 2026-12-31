@@ -5,7 +5,7 @@ import { isUploadImageOversized } from '../utils/resizeUploadImage.js'
 import { uploadFile } from './api/client.js'
 import { classifyApiError, getUploadErrorInfo, isRetryableApiError } from './api/errors.js'
 import type { FilePurpose } from './api/types.js'
-import { loadFile } from './chat/db.js'
+import { loadFile, saveFiles } from './chat/db.js'
 import type { FileAttachment } from './chat/types.js'
 import { ACCEPT_FILE_EXTS } from './uploadExts.js'
 
@@ -218,6 +218,39 @@ export const uploadAttachment = (
             listener(notice)
           }
         }
+      }
+      throw error
+    })
+    .finally(() => pending.delete(id))
+  pending.set(id, { promise, controller })
+  return promise
+}
+
+/** 本地 Ollama 附件：直接存入本机后端 data/files，serverId 使用附件本地 id */
+export const uploadLocalAttachment = (
+  id: string,
+  blob: Blob,
+  name: string
+): Promise<string> => {
+  const current = pending.get(id)
+  if (current) {
+    return current.promise
+  }
+  const controller = new AbortController()
+  setTask(id, { status: 'uploading' })
+  const file = blob instanceof File ? blob : new File([blob], name, { type: blob.type })
+  const promise = saveFiles([{ id, blob: file }])
+    .then(() => {
+      setTask(id, { status: 'done', serverId: id })
+      return id
+    })
+    .catch((error: unknown) => {
+      if (!controller.signal.aborted) {
+        setTask(id, {
+          status: 'error',
+          error: describeUploadError(error),
+          retryable: true,
+        })
       }
       throw error
     })

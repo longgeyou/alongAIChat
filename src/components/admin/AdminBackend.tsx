@@ -48,7 +48,7 @@ type LogLine = { time: string; level: string; message: string }
 const LOG_REFRESH_MS = 5000
 
 /** 后端管理：服务状态、只读配置、数据库备份与最近日志 */
-export const AdminBackend = () => {
+export const AdminBackend = ({ siderCollapsed = false }: { siderCollapsed?: boolean }) => {
   const t = useTranslate()
   const locale = useLocale()
   const [status, setStatus] = useState<SystemStatus | null>(null)
@@ -146,7 +146,7 @@ export const AdminBackend = () => {
     level === 'ERROR' ? styles.lvlError : level === 'WARN' || level === 'WARNING' ? styles.lvlWarn : styles.lvlInfo
 
   return (
-    <div className={styles.page}>
+    <div className={siderCollapsed ? `${styles.page} ${styles.pageCollapsed}` : styles.page}>
       <div className={styles.inner}>
         <PageHeader
           eyebrow={t('adminBackendEyebrow')}

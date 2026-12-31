@@ -75,6 +75,10 @@ export type Settings = {
   provider: ModelProvider
   ollamaModel: string
   ollamaThink: boolean
+  /** Ollama 本地模型功能是否已禁用（由后端 ollama 配置统一控制） */
+  ollamaDisabled: boolean
+  /** Ollama 文件读取工具是否启用 */
+  ollamaFileToolEnabled: boolean
 }
 
 export const MAX_TOKENS_LIMIT = 393216
@@ -114,6 +118,8 @@ const defaultSettings = (): Settings => ({
   provider: 'deepseek',
   ollamaModel: '',
   ollamaThink: false,
+  ollamaDisabled: false,
+  ollamaFileToolEnabled: true,
 })
 
 export const useSettings = create<Settings>(() => defaultSettings())
@@ -147,7 +153,8 @@ const persist = (partial: Partial<Record<keyof Settings, unknown>>) => {
 /** 用后端 bootstrap / settings 返回的数据填充设置状态。 */
 export const hydrateSettings = (
   input: Record<string, unknown> | undefined,
-  deepseek?: { configured: boolean; keyMasked: string }
+  deepseek?: { configured: boolean; keyMasked: string },
+  ollama?: { disabled?: boolean; fileToolEnabled?: boolean }
 ) => {
   const base = defaultSettings()
   const next: Settings = { ...base }
@@ -231,6 +238,13 @@ export const hydrateSettings = (
   if (deepseek) {
     next.apiKey = deepseek.configured ? deepseek.keyMasked || '*'.repeat(8) : null
   }
+  if (ollama) {
+    next.ollamaDisabled = ollama.disabled === true
+    next.ollamaFileToolEnabled = ollama.fileToolEnabled !== false
+    if (next.ollamaDisabled && next.provider === 'ollama') {
+      next.provider = 'deepseek'
+    }
+  }
   useSettings.setState(next)
 }
 
@@ -277,8 +291,29 @@ export const setProvider = (provider: ModelProvider) => {
   if (provider !== 'deepseek' && provider !== 'ollama') {
     return
   }
+  if (provider === 'ollama' && useSettings.getState().ollamaDisabled) {
+    return
+  }
   useSettings.setState({ provider })
   persist({ provider })
+}
+
+/** 切换 Ollama 文件读取工具（持久化由后端 ollama 配置负责）。 */
+export const setOllamaFileToolEnabled = (ollamaFileToolEnabled: boolean) => {
+  useSettings.setState({ ollamaFileToolEnabled })
+}
+
+/** 切换 Ollama 本地功能禁用状态；禁用时同时把当前模型回退到 DeepSeek 并持久化。 */
+export const setOllamaDisabled = (ollamaDisabled: boolean) => {
+  const current = useSettings.getState()
+  const fallbackProvider = ollamaDisabled && current.provider === 'ollama'
+  useSettings.setState({
+    ollamaDisabled,
+    ...(fallbackProvider ? { provider: 'deepseek' as const } : {}),
+  })
+  if (fallbackProvider) {
+    persist({ provider: 'deepseek' })
+  }
 }
 
 export const setOllamaModel = (ollamaModel: string) => {

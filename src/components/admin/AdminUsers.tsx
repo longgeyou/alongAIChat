@@ -43,7 +43,7 @@ const formatDate = (timestamp: number) => {
 }
 
 /** 用户管理：新增、重命名、切换、删除本地用户空间 */
-export const AdminUsers = () => {
+export const AdminUsers = ({ siderCollapsed = false }: { siderCollapsed?: boolean }) => {
   const t = useTranslate()
   const users = useUsers((state) => state.users)
   const activeUserId = useUsers((state) => state.activeUserId)
@@ -147,7 +147,7 @@ export const AdminUsers = () => {
   }
 
   return (
-    <div className={styles.page}>
+    <div className={siderCollapsed ? `${styles.page} ${styles.pageCollapsed}` : styles.page}>
       <div className={styles.inner}>
         <PageHeader
           eyebrow={t('adminUsersEyebrow')}

@@ -109,11 +109,18 @@
   }
 }
 
+.outlineHiddenMask {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  background-color: var(--dsw-alias-bg-base);
+}
+
 .outlineCollapsedGroup {
   position: absolute;
   top: 12px;
   right: 16px;
-  z-index: 40;
+  z-index: 3001;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -410,6 +417,12 @@
   font-size: 13px;
   font-weight: 600;
   color: var(--dsw-alias-label-primary);
+}
+
+.statNote {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
 }
 
 .statRow {

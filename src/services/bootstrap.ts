@@ -16,12 +16,12 @@ type BootstrapResponse = {
   groups: unknown[]
   sidebar: unknown
   deepseek: { configured: boolean; keyMasked: string; baseUrl: string }
-  ollama: { baseUrl: string; keepAlive: string }
+  ollama: { baseUrl: string; keepAlive: string; disabled?: boolean; fileToolEnabled?: boolean }
   needsMigration: boolean
 }
 
 const hydrate = (data: BootstrapResponse) => {
-  hydrateSettings(data.settings, data.deepseek)
+  hydrateSettings(data.settings, data.deepseek, data.ollama)
   hydrateBilling(data.billing)
   hydrateGroups(data.groups)
   hydrateSidebarLayout(data.sidebar)

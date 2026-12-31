@@ -238,6 +238,8 @@ export type MessageStreamEvent =
       }
       /** 可能只包含 output_tokens，也可能是全轮累计用量 */
       usage?: Partial<MessageUsage>
+      /** 本地 Ollama 透传的纯生成耗时（毫秒，来自 eval_duration） */
+      generation_ms?: number
     }
   | { type: 'message_stop' }
   | { type: 'ping' }

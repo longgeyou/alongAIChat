@@ -5,13 +5,12 @@ import { getVisibleMessages } from '../../services/chat/branches.js'
 import {
   OUTLINE_WIDTH_MAX,
   OUTLINE_WIDTH_MIN,
-  setOutlineEnabled,
   setOutlineWidth,
   useSettings,
 } from '../../services/settings.js'
 import type { Session } from '../../services/chat/types.js'
 import { IconButton } from '../base/IconButton.js'
-import { IconEyeOffOutline16, IconPanelRightOutline16 } from '../base/icons.js'
+import { IconEyeOffOutline16, IconEyeOutline16, IconPanelRightOutline16 } from '../base/icons.js'
 import styles from './SessionView.module.css'
 
 const QUESTION_LIMIT = 48
@@ -42,6 +41,7 @@ export const SessionOutline = ({ session }: { session: Session }) => {
   const defaultCollapsed = useSettings((state) => state.outlineDefaultCollapsed)
   const outlineWidth = useSettings((state) => state.outlineWidth)
   const [collapsed, setCollapsed] = useState(defaultCollapsed)
+  const [contentHidden, setContentHidden] = useState(false)
   const [resizingWidth, setResizingWidth] = useState<number | null>(null)
   const [activeId, setActiveId] = useState<string | null>(questions[0]?.id ?? null)
 
@@ -49,6 +49,10 @@ export const SessionOutline = ({ session }: { session: Session }) => {
   useEffect(() => {
     setCollapsed(defaultCollapsed)
   }, [defaultCollapsed, session.id])
+
+  useEffect(() => {
+    setContentHidden(false)
+  }, [session.id])
 
   useEffect(() => {
     if (!outlineEnabled || collapsed || questions.length === 0) {
@@ -175,6 +179,7 @@ export const SessionOutline = ({ session }: { session: Session }) => {
           </nav>
         </div>
       </aside>
+      {contentHidden ? <div className={styles.outlineHiddenMask} aria-hidden="true" /> : null}
       {collapsed ? (
         <div className={styles.outlineCollapsedGroup}>
           <IconButton
@@ -183,15 +188,18 @@ export const SessionOutline = ({ session }: { session: Session }) => {
             icon={<IconPanelRightOutline16 />}
             tooltip={t('expandSiderbarButton')}
             tooltipPlacement="bottom"
-            onClick={() => setCollapsed(false)}
+            onClick={() => {
+              setContentHidden(false)
+              setCollapsed(false)
+            }}
           />
           <IconButton
             size="m"
             tone="primary"
-            icon={<IconEyeOffOutline16 />}
-            tooltip={t('outlineHide')}
+            icon={contentHidden ? <IconEyeOutline16 /> : <IconEyeOffOutline16 />}
+            tooltip={contentHidden ? t('outlineShow') : t('outlineHide')}
             tooltipPlacement="bottom"
-            onClick={() => setOutlineEnabled(false)}
+            onClick={() => setContentHidden((value) => !value)}
           />
         </div>
       ) : null}

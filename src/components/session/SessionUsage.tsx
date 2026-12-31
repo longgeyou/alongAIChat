@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslate } from '../../i18n/index.js'
 import {
@@ -11,21 +11,47 @@ import {
 import { getVisibleMessages } from '../../services/chat/branches.js'
 import { buildReplyView } from '../../services/chat/view.js'
 import type { Session } from '../../services/chat/types.js'
+import { fetchOllamaOverview } from '../../services/ollama.js'
 import { useSettings } from '../../services/settings.js'
 import { useAnchoredPosition, useDismiss } from '../base/anchored.js'
 import {
   IconCoinOutline16,
-  IconContextOutline16,
   IconGaugeOutline16,
   IconUsageOutline16,
 } from '../base/icons.js'
 import styles from './SessionView.module.css'
 
 const CONTEXT_WINDOW = 1_000_000
+const DEFAULT_OLLAMA_CONTEXT = 4096
 const SYSTEM_PROMPT_TOKENS = 16
 const TOOL_DEFINITION_TOKENS = 1_600
 
 const pad2 = (value: number) => String(value).padStart(2, '0')
+
+/** 上下文已用圆环：底环为总量，实色弧为已用比例（0%～100%） */
+const ContextRing = ({ percent }: { percent: number }) => {
+  const clamped = Math.max(0, Math.min(100, Number.isFinite(percent) ? percent : 0))
+  const radius = 5.7
+  const circumference = 2 * Math.PI * radius
+  const used = (clamped / 100) * circumference
+  return (
+    <svg width={16} height={16} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <circle cx="8" cy="8" r={radius} stroke="currentColor" strokeWidth="1.4" opacity="0.28" />
+      {clamped > 0 ? (
+        <circle
+          cx="8"
+          cy="8"
+          r={radius}
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeDasharray={`${used} ${Math.max(0, circumference - used)}`}
+          transform="rotate(-90 8 8)"
+        />
+      ) : null}
+    </svg>
+  )
+}
 
 const StatItem = ({
   trigger,
@@ -76,9 +102,48 @@ const StatItem = ({
 export const SessionUsage = ({ session }: { session: Session }) => {
   const t = useTranslate()
   const locale = useSettings((state) => state.locale)
+  const provider = useSettings((state) => state.provider)
+  const ollamaModel = useSettings((state) => state.ollamaModel)
   const prices = useBilling((state) => state.prices)
   const periodMode = useBilling((state) => state.periodMode)
   const schedule = useBilling((state) => state.schedule)
+  const [ollamaContext, setOllamaContext] = useState<number | null>(null)
+
+  useEffect(() => {
+    if (provider !== 'ollama' || !ollamaModel) {
+      setOllamaContext(null)
+      return
+    }
+    let cancelled = false
+    const load = () => {
+      void fetchOllamaOverview()
+        .then((overview) => {
+          if (cancelled) {
+            return
+          }
+          const info =
+            overview.models.find((item) => item.name === ollamaModel) ??
+            overview.running.find((item) => item.name === ollamaModel)
+          const numCtx = info?.settings?.numCtx ?? overview.defaults?.numCtx ?? DEFAULT_OLLAMA_CONTEXT
+          setOllamaContext(numCtx > 0 ? numCtx : DEFAULT_OLLAMA_CONTEXT)
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setOllamaContext((previous) => previous ?? DEFAULT_OLLAMA_CONTEXT)
+          }
+        })
+    }
+    load()
+    const timer = window.setInterval(() => {
+      if (!document.hidden) {
+        load()
+      }
+    }, 5000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [provider, ollamaModel])
 
   const data = useMemo(() => {
     const messages = getVisibleMessages(session)
@@ -89,12 +154,19 @@ export const SessionUsage = ({ session }: { session: Session }) => {
     let cacheRead = 0
     let cacheWrite = 0
     let output = 0
-    let cost = 0
-    let hitCost = 0
-    let missCost = 0
-    let outputCost = 0
-    let modelMs = 0
-    let hasModelTiming = false
+    let billable = false
+    let billingInput = 0
+    let billingCacheRead = 0
+    let billingCacheWrite = 0
+    let billingOutput = 0
+    let billingCost = 0
+    let billingHitCost = 0
+    let billingMissCost = 0
+    let billingOutputCost = 0
+    let totalMs = 0
+    let hasTotalTiming = false
+    let tpsOutputTokens = 0
+    let tpsTimeMs = 0
     let ttftSum = 0
     let ttftCount = 0
     let lastContextTokens = 0
@@ -113,6 +185,10 @@ export const SessionUsage = ({ session }: { session: Session }) => {
           ? message.finishedAt - message.createdAt
           : null
       let thinkingMs = 0
+      let earliestTokenAt: number | null =
+        typeof message.firstTokenAt === 'number' && message.firstTokenAt > 0
+          ? message.firstTokenAt
+          : null
       for (const block of message.blocks) {
         if (block.type !== 'thinking') {
           continue
@@ -127,31 +203,66 @@ export const SessionUsage = ({ session }: { session: Session }) => {
           thinkingMs += duration
         }
         if (block.startedAt !== undefined) {
-          const ttft = block.startedAt - message.createdAt
-          if (ttft > 0) {
-            ttftSum += ttft
-            ttftCount += 1
-          }
+          earliestTokenAt =
+            earliestTokenAt === null ? block.startedAt : Math.min(earliestTokenAt, block.startedAt)
         }
       }
       const messageMs = replyMs ?? thinkingMs
-      if (messageMs > 0) {
-        modelMs += messageMs
-        hasModelTiming = true
-      }
-      if (message.usage) {
+      const settled = message.status !== 'pending' && message.status !== 'streaming'
+      if (message.usage && settled) {
         const tokens = getUsageTokens(message.usage)
         input += tokens.input
         cacheRead += tokens.cacheRead
         cacheWrite += tokens.cacheWrite
         output += tokens.output
-        lastContextTokens = tokens.total
-        const breakdown = costForMessage(message, { prices, periodMode, schedule })
-        if (breakdown) {
-          cost += breakdown.total
-          hitCost += breakdown.hitCost
-          missCost += breakdown.missCost
-          outputCost += breakdown.outputCost
+        if (tokens.total > 0) {
+          lastContextTokens = tokens.total
+          // 用时、TTFT、TPS 统一只统计有有效用量的已结束回复
+          if (messageMs > 0) {
+            totalMs += messageMs
+            hasTotalTiming = true
+          }
+          if (earliestTokenAt !== null) {
+            const ttft = earliestTokenAt - message.createdAt
+            if (ttft >= 0) {
+              ttftSum += ttft
+              ttftCount += 1
+            }
+          }
+          if (tokens.output > 0) {
+            let pureMs: number | null = null
+            if (typeof message.generationMs === 'number' && message.generationMs > 0) {
+              pureMs = message.generationMs
+            } else if (
+              earliestTokenAt !== null &&
+              message.finishedAt !== undefined &&
+              message.finishedAt > earliestTokenAt
+            ) {
+              pureMs = message.finishedAt - earliestTokenAt
+            } else if (replyMs !== null && replyMs > 0) {
+              // 旧数据没有首 token 时间，退回整轮耗时，避免丢失历史统计
+              pureMs = replyMs
+            }
+            if (pureMs !== null && pureMs > 0) {
+              tpsOutputTokens += tokens.output
+              tpsTimeMs += pureMs
+            }
+          }
+        }
+        // 本地 Ollama 模型不计入计费统计（既不统计花费，也不统计 token）
+        if (message.provider !== 'ollama') {
+          billable = true
+          billingInput += tokens.input
+          billingCacheRead += tokens.cacheRead
+          billingCacheWrite += tokens.cacheWrite
+          billingOutput += tokens.output
+          const breakdown = costForMessage(message, { prices, periodMode, schedule })
+          if (breakdown) {
+            billingCost += breakdown.total
+            billingHitCost += breakdown.hitCost
+            billingMissCost += breakdown.missCost
+            billingOutputCost += breakdown.outputCost
+          }
         }
       }
       lastSearch = message.search === true
@@ -160,11 +271,8 @@ export const SessionUsage = ({ session }: { session: Session }) => {
     const tokens = input + cacheRead + cacheWrite + output
     const promptTokens = input + cacheRead + cacheWrite
     const hitRate = promptTokens > 0 ? cacheRead / promptTokens : null
-    const tps = hasModelTiming && modelMs > 0 ? output / (modelMs / 1000) : null
+    const tps = tpsTimeMs > 0 ? tpsOutputTokens / (tpsTimeMs / 1000) : null
     const ttft = ttftCount > 0 ? ttftSum / ttftCount : null
-    const systemTokens = lastContextTokens > 0 ? Math.min(SYSTEM_PROMPT_TOKENS, lastContextTokens) : 0
-    const toolTokens = lastContextTokens > 0 && lastSearch ? Math.min(TOOL_DEFINITION_TOKENS, Math.max(0, lastContextTokens - systemTokens)) : 0
-    const conversationTokens = Math.max(0, lastContextTokens - systemTokens - toolTokens)
     return {
       answers,
       rounds,
@@ -175,18 +283,21 @@ export const SessionUsage = ({ session }: { session: Session }) => {
       output,
       tokens,
       hitRate,
-      cost,
-      hitCost,
-      missCost,
-      outputCost,
-      modelMs,
-      hasModelTiming,
+      billable,
+      billingInput,
+      billingCacheRead,
+      billingCacheWrite,
+      billingOutput,
+      billingCost,
+      billingHitCost,
+      billingMissCost,
+      billingOutputCost,
+      totalMs,
+      hasTotalTiming,
       tps,
       ttft,
       lastContextTokens,
-      systemTokens,
-      toolTokens,
-      conversationTokens,
+      lastSearch,
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session, prices, periodMode, schedule])
@@ -216,18 +327,29 @@ export const SessionUsage = ({ session }: { session: Session }) => {
     const percent = value * 100
     return `${Number.isInteger(Math.round(percent * 10) / 10) ? Math.round(percent) : percent.toFixed(1)}%`
   }
-  const contextPercent = (data.lastContextTokens / CONTEXT_WINDOW) * 100
+  const isLocal = provider === 'ollama'
+  const contextWindow = isLocal ? (ollamaContext ?? DEFAULT_OLLAMA_CONTEXT) : CONTEXT_WINDOW
+  const systemTokens =
+    data.lastContextTokens > 0 ? Math.min(SYSTEM_PROMPT_TOKENS, data.lastContextTokens) : 0
+  const toolTokens =
+    data.lastContextTokens > 0 && data.lastSearch
+      ? Math.min(TOOL_DEFINITION_TOKENS, Math.max(0, data.lastContextTokens - systemTokens))
+      : 0
+  const conversationTokens = Math.max(0, data.lastContextTokens - systemTokens - toolTokens)
+  const contextPercent = contextWindow > 0 ? (data.lastContextTokens / contextWindow) * 100 : 0
   const contextWidth = (value: number) =>
-    data.lastContextTokens > 0 ? `${Math.max((value / CONTEXT_WINDOW) * 100, value > 0 ? 0.35 : 0)}%` : '0%'
+    data.lastContextTokens > 0 && contextWindow > 0
+      ? `${Math.max((value / contextWindow) * 100, value > 0 ? 0.35 : 0)}%`
+      : '0%'
   const tpsText = data.tps !== null ? `${Math.round(data.tps)} tok/s` : '— tok/s'
   const statsSummary = `${data.rounds} ${t('sessionRoundsUnit')} ${data.steps} ${t('sessionStepsUnit')} · ${tpsText}`
   const tokensSummary = `${compactTokens(data.tokens)} tok · ${t('sessionCacheHit')} ${compactPercent(data.hitRate)}`
   const contextSummary = `${Math.round(contextPercent)}%`
-  const billingSummary = formatCost(data.cost, locale)
+  const billingSummary = formatCost(data.billingCost, locale)
   const billingPlain = new Intl.NumberFormat(locale, {
     minimumFractionDigits: 4,
     maximumFractionDigits: 4,
-  }).format(data.cost)
+  }).format(data.billingCost)
 
   return (
     <div className={styles.sessionUsage}>
@@ -251,7 +373,7 @@ export const SessionUsage = ({ session }: { session: Session }) => {
           </div>
           <div className={styles.statRow}>
             <span>{t('sessionModelTime')}</span>
-            <span>{data.hasModelTiming ? durationText(data.modelMs) : '—'}</span>
+            <span>{data.hasTotalTiming ? durationText(data.totalMs) : '—'}</span>
           </div>
           <div className={styles.statRow}>
             <span>{t('sessionToolTime')}</span>
@@ -312,7 +434,7 @@ export const SessionUsage = ({ session }: { session: Session }) => {
         trigger={
           <>
             <span className={styles.statIcon}>
-              <IconContextOutline16 />
+              <ContextRing percent={contextPercent} />
             </span>
             <span>{contextSummary}</span>
           </>
@@ -323,22 +445,22 @@ export const SessionUsage = ({ session }: { session: Session }) => {
             <span>
               {t('sessionContextLabel')} {Math.round(contextPercent)}%
             </span>
-            <span>{`~${compactTokens(data.lastContextTokens)} / ${compactTokens(CONTEXT_WINDOW)}`}</span>
+            <span>{`~${compactTokens(data.lastContextTokens)} / ${compactTokens(contextWindow)}`}</span>
           </div>
           <div className={styles.contextBar} aria-hidden="true">
             {data.lastContextTokens > 0 ? (
               <>
                 <span
                   className={styles.contextSystem}
-                  style={{ width: contextWidth(data.systemTokens) }}
+                  style={{ width: contextWidth(systemTokens) }}
                 />
                 <span
                   className={styles.contextTools}
-                  style={{ width: contextWidth(data.toolTokens) }}
+                  style={{ width: contextWidth(toolTokens) }}
                 />
                 <span
                   className={styles.contextConversation}
-                  style={{ width: contextWidth(data.conversationTokens) }}
+                  style={{ width: contextWidth(conversationTokens) }}
                 />
               </>
             ) : null}
@@ -348,21 +470,21 @@ export const SessionUsage = ({ session }: { session: Session }) => {
               <i className={styles.legendSystem} />
               {t('contextSystemPrompt')}
             </span>
-            <span>~{compactTokens(data.systemTokens)}</span>
+            <span>~{compactTokens(systemTokens)}</span>
           </div>
           <div className={styles.statRow}>
             <span className={styles.statLegend}>
               <i className={styles.legendTools} />
               {t('contextToolDefinitions')}
             </span>
-            <span>~{compactTokens(data.toolTokens)}</span>
+            <span>~{compactTokens(toolTokens)}</span>
           </div>
           <div className={styles.statRow}>
             <span className={styles.statLegend}>
               <i className={styles.legendConversation} />
               {t('contextConversation')}
             </span>
-            <span>~{compactTokens(data.conversationTokens)}</span>
+            <span>~{compactTokens(conversationTokens)}</span>
           </div>
         </div>
       </StatItem>
@@ -395,19 +517,20 @@ export const SessionUsage = ({ session }: { session: Session }) => {
           <div className={styles.statRow}>
             <span>{t('metaCostCacheHit')}</span>
             <span>
-              {formatCost(data.hitCost, locale)} · {formatTokens(data.cacheRead, locale)}
+              {formatCost(data.billingHitCost, locale)} · {formatTokens(data.billingCacheRead, locale)}
             </span>
           </div>
           <div className={styles.statRow}>
             <span>{t('metaCostCacheMiss')}</span>
             <span>
-              {formatCost(data.missCost, locale)} · {formatTokens(data.input + data.cacheWrite, locale)}
+              {formatCost(data.billingMissCost, locale)} ·{' '}
+              {formatTokens(data.billingInput + data.billingCacheWrite, locale)}
             </span>
           </div>
           <div className={styles.statRow}>
             <span>{t('metaCostOutput')}</span>
             <span>
-              {formatCost(data.outputCost, locale)} · {formatTokens(data.output, locale)}
+              {formatCost(data.billingOutputCost, locale)} · {formatTokens(data.billingOutput, locale)}
             </span>
           </div>
         </div>

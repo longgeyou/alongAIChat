@@ -1,71 +1,221 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useTranslate, type TranslationKey } from '../../i18n/index.js'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { useTranslate } from '../../i18n/index.js'
 import { showChat } from '../../app/viewState.js'
 import { errorText } from '../../services/backend.js'
 import { newChat } from '../../services/chat/store.js'
 import {
   fetchOllamaOverview,
+  launchOllamaService,
   saveOllamaConfig,
+  saveOllamaModelSettings,
+  shutdownOllamaService,
+  startOllamaModel,
   unloadOllamaModel,
-  type OllamaKeepAlive,
+  type OllamaModelSettings,
   type OllamaOverview,
 } from '../../services/ollama.js'
-import { setOllamaModel, setProvider } from '../../services/settings.js'
+import {
+  setOllamaDisabled,
+  setOllamaFileToolEnabled,
+  setOllamaModel,
+  setProvider,
+} from '../../services/settings.js'
 import { Button } from '../base/Button.js'
 import {
   IconBubbleOutline16,
+  IconChipOutline16,
   IconCpuOutline16,
   IconCubeOutline16,
   IconDatabaseOutline16,
   IconEjectOutline16,
+  IconPaperclipOutline16,
+  IconPlayMediaOutline16,
   IconPulseOutline16,
   IconRefreshOutline16,
   IconSearchOutline16,
   IconSettingsOutline16,
-  IconChipOutline16,
+  IconStopFill16,
 } from '../base/icons.js'
-import { Modal } from '../base/Modal.js'
+import { useAnchoredPosition, useDismiss } from '../base/anchored.js'
 import { StateCard, PageHeader, SectionHead, StatCard, formatBytes, formatRelative } from './AdminCommon.js'
 import { useLocale } from './useLocale.js'
 import styles from './Admin.module.css'
 
-const KEEP_ALIVE_OPTIONS: { value: OllamaKeepAlive; key: TranslationKey }[] = [
-  { value: '5m', key: 'ollamaKeepAlive5m' },
-  { value: '30m', key: 'ollamaKeepAlive30m' },
-  { value: '1h', key: 'ollamaKeepAlive1h' },
-  { value: '-1', key: 'ollamaKeepAliveForever' },
-]
+const AUTO_REFRESH_MS = 5000
+const PERMANENT_THRESHOLD_MS = 365 * 24 * 60 * 60 * 1000
+const CONTEXT_MIN = 1024
+const CONTEXT_MAX = 262144
+const CONTEXT_PATTERN = /^(\d+(?:\.\d+)?)(k?)$/
+const KEEP_ALIVE_PATTERN =
+  /^(\d+(?:\.\d+)?)(秒钟|秒|分钟|分|小时|时|天|hours|hour|hrs|hr|mins|min|secs|sec|days|day|h|m|s|d)?$/
+const KEEP_ALIVE_UNITS: Record<string, number> = {
+  s: 1,
+  sec: 1,
+  secs: 1,
+  秒: 1,
+  秒钟: 1,
+  m: 60,
+  min: 60,
+  mins: 60,
+  分: 60,
+  分钟: 60,
+  h: 3600,
+  hr: 3600,
+  hrs: 3600,
+  hour: 3600,
+  hours: 3600,
+  小时: 3600,
+  时: 3600,
+  d: 86400,
+  day: 86400,
+  days: 86400,
+  天: 86400,
+}
+const FOREVER_WORDS = new Set(['永久', '永远', '永久保持', 'forever', '-1'])
 
-const clampHour = (minutes: number) => String(Math.floor(minutes / 60)).padStart(2, '0')
+const DEFAULT_SETTINGS: OllamaModelSettings = { numCtx: 4096, keepAlive: 3600 }
+const DEFAULT_OLLAMA_URL = 'http://127.0.0.1:11434'
+
+type SettingsTarget = { name: string; running: boolean }
+
+const parseContextInput = (raw: string): number | null => {
+  const text = raw.trim().toLowerCase().replace(/\s+/g, '')
+  const match = CONTEXT_PATTERN.exec(text)
+  if (!match) {
+    return null
+  }
+  const tokens = Math.round(Number(match[1]) * (match[2] === 'k' ? 1024 : 1))
+  return tokens >= CONTEXT_MIN && tokens <= CONTEXT_MAX ? tokens : null
+}
+
+const parseKeepAliveInput = (raw: string): number | null => {
+  const text = raw.trim().toLowerCase().replace(/\s+/g, '')
+  if (!text) {
+    return null
+  }
+  if (FOREVER_WORDS.has(text)) {
+    return -1
+  }
+  const match = KEEP_ALIVE_PATTERN.exec(text)
+  if (!match) {
+    return null
+  }
+  const unit = KEEP_ALIVE_UNITS[match[2] ?? 'm']
+  if (!unit) {
+    return null
+  }
+  const seconds = Math.round(Number(match[1]) * unit)
+  return seconds >= 1 ? seconds : null
+}
+
+const formatContext = (tokens: number) => (tokens % 1024 === 0 ? `${tokens / 1024}k` : String(tokens))
+
+const isPermanentExpiry = (expiresAt: string | null): boolean => {
+  if (!expiresAt) {
+    return true
+  }
+  const time = Date.parse(expiresAt)
+  if (!Number.isFinite(time)) {
+    return true
+  }
+  return time - Date.now() > PERMANENT_THRESHOLD_MS
+}
 
 const EMPTY_RUNNING: OllamaOverview['running'] = []
 const EMPTY_MODELS: OllamaOverview['models'] = []
 
 /** Ollama 本地：服务状态、已安装模型、运行中模型与驻留控制 */
-export const AdminOllama = () => {
+export const AdminOllama = ({ siderCollapsed = false }: { siderCollapsed?: boolean }) => {
   const t = useTranslate()
   const locale = useLocale()
   const [overview, setOverview] = useState<OllamaOverview | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
+  const [refreshing, setRefreshing] = useState(false)
+  const [autoRefresh, setAutoRefresh] = useState(true)
+  const [now, setNow] = useState(() => Date.now())
   const [query, setQuery] = useState('')
   const [busyModel, setBusyModel] = useState<string | null>(null)
+  const [startingModel, setStartingModel] = useState<string | null>(null)
+  const [launching, setLaunching] = useState(false)
+  const [shuttingDown, setShuttingDown] = useState(false)
+  const [togglingDisabled, setTogglingDisabled] = useState(false)
+  const [togglingTool, setTogglingTool] = useState(false)
+  const disabled = overview?.disabled === true
+  const fileToolEnabled = overview?.fileToolEnabled !== false
   const [configOpen, setConfigOpen] = useState(false)
-  const [baseUrl, setBaseUrl] = useState('http://127.0.0.1:11434')
+  const [baseUrl, setBaseUrl] = useState(DEFAULT_OLLAMA_URL)
+  const [configUrl, setConfigUrl] = useState(DEFAULT_OLLAMA_URL)
   const [savingConfig, setSavingConfig] = useState(false)
   const [configError, setConfigError] = useState<string | null>(null)
+  const [settingsTarget, setSettingsTarget] = useState<SettingsTarget | null>(null)
+  const [formContext, setFormContext] = useState('')
+  const [formKeepAlive, setFormKeepAlive] = useState('')
+  const [contextInvalid, setContextInvalid] = useState(false)
+  const [keepAliveInvalid, setKeepAliveInvalid] = useState(false)
+  const [formError, setFormError] = useState<string | null>(null)
+  const [savingSettings, setSavingSettings] = useState(false)
+  const inFlightRef = useRef(false)
+  const savedSettingsRef = useRef<OllamaModelSettings | null>(null)
+  const saveSeqRef = useRef(0)
+  const saveChainRef = useRef<Promise<void>>(Promise.resolve())
+  const {
+    anchorRef: settingsAnchorRef,
+    floatingRef: settingsFloatingRef,
+    position: settingsPosition,
+  } = useAnchoredPosition<HTMLElement, HTMLDivElement>(settingsTarget !== null, {
+    side: 'bottom',
+    align: 'end',
+    offset: 8,
+    measureKey: settingsTarget ? `${settingsTarget.name}:${String(settingsTarget.running)}` : null,
+  })
+  useDismiss(settingsTarget !== null, [settingsAnchorRef, settingsFloatingRef], () => {
+    if (savingSettings) {
+      return
+    }
+    setSettingsTarget(null)
+    setFormError(null)
+  })
+  const {
+    anchorRef: configAnchorRef,
+    floatingRef: configFloatingRef,
+    position: configPosition,
+  } = useAnchoredPosition<HTMLButtonElement, HTMLDivElement>(configOpen, {
+    side: 'bottom',
+    align: 'start',
+    offset: 8,
+    measureKey: configError,
+  })
+  useDismiss(configOpen, [configAnchorRef, configFloatingRef], () => {
+    if (savingConfig) {
+      return
+    }
+    setConfigOpen(false)
+  })
 
-  const refresh = useCallback(async () => {
-    setLoading(true)
+  const refresh = useCallback(async (silent = false) => {
+    if (inFlightRef.current) {
+      return
+    }
+    inFlightRef.current = true
+    if (!silent) {
+      setRefreshing(true)
+    }
     try {
       const data = await fetchOllamaOverview()
       setOverview(data)
       setBaseUrl(data.baseUrl)
       setLoadError(null)
+      setNow(Date.now())
     } catch (error) {
       setLoadError(errorText(error))
     } finally {
+      inFlightRef.current = false
       setLoading(false)
+      if (!silent) {
+        setRefreshing(false)
+      }
     }
   }, [])
 
@@ -73,7 +223,37 @@ export const AdminOllama = () => {
     void refresh()
   }, [refresh])
 
+  useEffect(() => {
+    if (!autoRefresh || disabled) {
+      return
+    }
+    const timer = window.setInterval(() => {
+      if (!document.hidden) {
+        void refresh(true)
+      }
+    }, AUTO_REFRESH_MS)
+    const onVisible = () => {
+      if (!document.hidden) {
+        void refresh(true)
+      }
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [autoRefresh, disabled, refresh])
+
   const running = overview?.running ?? EMPTY_RUNNING
+  const hasTimedRunning = running.some((model) => !isPermanentExpiry(model.expiresAt))
+  useEffect(() => {
+    if (!hasTimedRunning) {
+      return
+    }
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [hasTimedRunning])
+
   const models = overview?.models ?? EMPTY_MODELS
   const modelByName = useMemo(() => new Map(models.map((model) => [model.name, model])), [models])
   const filteredModels = useMemo(() => {
@@ -88,15 +268,48 @@ export const AdminOllama = () => {
   const vramTotal = running.reduce((sum, model) => sum + (model.sizeVram || 0), 0)
   const diskTotal = overview?.totalSize ?? models.reduce((sum, model) => sum + model.size, 0)
 
-  const changeKeepAlive = (value: OllamaKeepAlive) => {
-    if (!overview) {
-      return
+  const keepAliveInput = (seconds: number) => {
+    if (seconds < 0) {
+      return t('ollamaKeepAliveForeverInput')
     }
-    setOverview({ ...overview, keepAlive: value })
-    void saveOllamaConfig({ keepAlive: value }).catch((error: unknown) => {
-      setLoadError(errorText(error))
-      void refresh()
-    })
+    if (seconds % 3600 === 0) {
+      return `${seconds / 3600}h`
+    }
+    if (seconds % 60 === 0) {
+      return `${seconds / 60}m`
+    }
+    return `${seconds}s`
+  }
+
+  const keepAliveLabel = (seconds: number) => {
+    if (seconds < 0) {
+      return t('ollamaPermanentValue')
+    }
+    if (seconds % 3600 === 0) {
+      return t('ollamaDurationHours', { n: seconds / 3600 })
+    }
+    if (seconds % 60 === 0) {
+      return t('ollamaDurationMinutes', { n: seconds / 60 })
+    }
+    return t('ollamaDurationSeconds', { n: seconds })
+  }
+
+  const remainingLabel = (expiresAt: string | null) => {
+    if (isPermanentExpiry(expiresAt)) {
+      return t('ollamaPermanentValue')
+    }
+    const time = Date.parse(expiresAt as string)
+    const diff = time - now
+    if (diff <= 0) {
+      return t('ollamaExpiringSoon')
+    }
+    const totalMinutes = Math.max(1, Math.ceil(diff / 60000))
+    const hours = Math.floor(totalMinutes / 60)
+    const minutes = totalMinutes % 60
+    if (hours > 0) {
+      return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`
+    }
+    return `${totalMinutes}m`
   }
 
   const useForChat = (name: string) => {
@@ -104,6 +317,212 @@ export const AdminOllama = () => {
     setProvider('ollama')
     newChat()
     showChat()
+  }
+
+  const applyLocalSettings = (name: string, settings: OllamaModelSettings) => {
+    setOverview((previous) =>
+      previous
+        ? {
+            ...previous,
+            models: previous.models.map((model) =>
+              model.name === name ? { ...model, settings } : model
+            ),
+            running: previous.running.map((model) =>
+              model.name === name ? { ...model, settings } : model
+            ),
+          }
+        : previous
+    )
+  }
+
+  const openSettings = (name: string, fromRunning: boolean, anchor: HTMLElement | null) => {
+    const target = modelByName.get(name) ?? running.find((model) => model.name === name)
+    const settings = target?.settings ?? overview?.defaults ?? DEFAULT_SETTINGS
+    settingsAnchorRef.current = anchor
+    savedSettingsRef.current = { ...settings }
+    saveSeqRef.current += 1
+    setFormContext(formatContext(settings.numCtx))
+    setFormKeepAlive(keepAliveInput(settings.keepAlive))
+    setContextInvalid(false)
+    setKeepAliveInvalid(false)
+    setFormError(null)
+    setSettingsTarget({ name, running: fromRunning })
+  }
+
+  /** 已安装模型：输入合法即保存设定（不重载正在运行的模型） */
+  const persistInstalled = (target: SettingsTarget, contextText: string, keepAliveText: string) => {
+    const numCtx = parseContextInput(contextText)
+    const keepAlive = parseKeepAliveInput(keepAliveText)
+    if (numCtx === null || keepAlive === null) {
+      return
+    }
+    const saved = savedSettingsRef.current
+    if (saved && saved.numCtx === numCtx && saved.keepAlive === keepAlive) {
+      return
+    }
+    savedSettingsRef.current = { numCtx, keepAlive }
+    applyLocalSettings(target.name, { numCtx, keepAlive })
+    const seq = ++saveSeqRef.current
+    saveChainRef.current = saveChainRef.current.then(async () => {
+      try {
+        await saveOllamaModelSettings(target.name, contextText.trim(), keepAliveText.trim(), false)
+      } catch (error) {
+        if (seq === saveSeqRef.current) {
+          savedSettingsRef.current = null
+          setFormError(errorText(error))
+          void refresh(true)
+        }
+      }
+    })
+  }
+
+  const changeContext = (value: string) => {
+    setFormContext(value)
+    setContextInvalid(parseContextInput(value) === null)
+    setFormError(null)
+    if (settingsTarget && !settingsTarget.running) {
+      persistInstalled(settingsTarget, value, formKeepAlive)
+    }
+  }
+
+  const changeKeepAlive = (value: string) => {
+    setFormKeepAlive(value)
+    setKeepAliveInvalid(parseKeepAliveInput(value) === null)
+    setFormError(null)
+    if (settingsTarget && !settingsTarget.running) {
+      persistInstalled(settingsTarget, formContext, value)
+    }
+  }
+
+  const resetDefaults = () => {
+    const defaults = overview?.defaults ?? DEFAULT_SETTINGS
+    const contextText = formatContext(defaults.numCtx)
+    const keepAliveText = keepAliveInput(defaults.keepAlive)
+    setFormContext(contextText)
+    setFormKeepAlive(keepAliveText)
+    setContextInvalid(false)
+    setKeepAliveInvalid(false)
+    setFormError(null)
+    if (settingsTarget && !settingsTarget.running) {
+      savedSettingsRef.current = null
+      persistInstalled(settingsTarget, contextText, keepAliveText)
+    }
+  }
+
+  /** 运行中模型：只有点击「重启」才保存设定并让 Ollama 重载生效 */
+  const restartModel = async () => {
+    const target = settingsTarget
+    if (!target || savingSettings) {
+      return
+    }
+    const contextOk = parseContextInput(formContext) !== null
+    const keepAliveOk = parseKeepAliveInput(formKeepAlive) !== null
+    setContextInvalid(!contextOk)
+    setKeepAliveInvalid(!keepAliveOk)
+    if (!contextOk) {
+      setFormError(t('ollamaContextInvalid'))
+      return
+    }
+    if (!keepAliveOk) {
+      setFormError(t('ollamaKeepAliveInvalid'))
+      return
+    }
+    setSavingSettings(true)
+    setFormError(null)
+    try {
+      await saveOllamaModelSettings(target.name, formContext.trim(), formKeepAlive.trim(), true)
+      setSettingsTarget(null)
+      await refresh()
+    } catch (error) {
+      setFormError(errorText(error))
+    } finally {
+      setSavingSettings(false)
+    }
+  }
+
+  const startModel = async (name: string) => {
+    if (startingModel) {
+      return
+    }
+    setStartingModel(name)
+    try {
+      await startOllamaModel(name)
+      setLoadError(null)
+    } catch (error) {
+      setLoadError(errorText(error))
+    } finally {
+      setStartingModel(null)
+      void refresh()
+    }
+  }
+
+  const launch = async () => {
+    if (launching) {
+      return
+    }
+    setLaunching(true)
+    setLoadError(null)
+    try {
+      await launchOllamaService()
+    } catch (error) {
+      setLoadError(errorText(error))
+    } finally {
+      setLaunching(false)
+      void refresh()
+    }
+  }
+
+  const shutdown = async () => {
+    if (shuttingDown) {
+      return
+    }
+    setShuttingDown(true)
+    setLoadError(null)
+    try {
+      await shutdownOllamaService()
+    } catch (error) {
+      setLoadError(errorText(error))
+    } finally {
+      setShuttingDown(false)
+      void refresh()
+    }
+  }
+
+  const toggleFileTool = async () => {
+    if (togglingTool) {
+      return
+    }
+    const next = !fileToolEnabled
+    setTogglingTool(true)
+    setLoadError(null)
+    try {
+      await saveOllamaConfig({ fileToolEnabled: next })
+      setOllamaFileToolEnabled(next)
+      setOverview((previous) =>
+        previous ? { ...previous, fileToolEnabled: next } : previous
+      )
+    } catch (error) {
+      setLoadError(errorText(error))
+    } finally {
+      setTogglingTool(false)
+    }
+  }
+
+  const toggleDisabled = async () => {
+    if (togglingDisabled) {
+      return
+    }
+    setTogglingDisabled(true)
+    setLoadError(null)
+    try {
+      await saveOllamaConfig({ disabled: !disabled })
+      setOllamaDisabled(!disabled)
+      await refresh()
+    } catch (error) {
+      setLoadError(errorText(error))
+    } finally {
+      setTogglingDisabled(false)
+    }
   }
 
   const unload = async (name: string) => {
@@ -121,14 +540,26 @@ export const AdminOllama = () => {
     }
   }
 
+  const openConfig = (anchor: HTMLButtonElement | null) => {
+    configAnchorRef.current = anchor
+    setConfigUrl(baseUrl)
+    setConfigError(null)
+    setConfigOpen(true)
+  }
+
   const saveConfig = async () => {
     if (savingConfig) {
+      return
+    }
+    const value = configUrl.trim()
+    if (!/^https?:\/\//i.test(value)) {
+      setConfigError(t('ollamaBaseUrlInvalid'))
       return
     }
     setSavingConfig(true)
     setConfigError(null)
     try {
-      await saveOllamaConfig({ baseUrl: baseUrl.trim() })
+      await saveOllamaConfig({ baseUrl: value })
       setConfigOpen(false)
       await refresh()
     } catch (error) {
@@ -139,23 +570,9 @@ export const AdminOllama = () => {
   }
 
   const online = overview?.online === true
-  const expiresLabel = (expiresAt: string | null) => {
-    if (!expiresAt) {
-      return t('ollamaPermanent')
-    }
-    const time = Date.parse(expiresAt)
-    if (!Number.isFinite(time)) {
-      return t('ollamaPermanent')
-    }
-    if (time - Date.now() > 365 * 24 * 60 * 60 * 1000) {
-      return t('ollamaPermanent')
-    }
-    const date = new Date(time)
-    return t('ollamaExpiresAt', { time: `${clampHour(date.getHours() * 60 + date.getMinutes())}:${String(date.getMinutes()).padStart(2, '0')}` })
-  }
 
   return (
-    <div className={styles.page}>
+    <div className={siderCollapsed ? `${styles.page} ${styles.pageCollapsed}` : styles.page}>
       <div className={styles.inner}>
         <PageHeader
           eyebrow={t('adminOllamaEyebrow')}
@@ -168,32 +585,95 @@ export const AdminOllama = () => {
                 <span className={styles.dot} />
                 {online
                   ? `${t('ollamaServiceOnline')} · ${overview?.baseUrl ?? ''}`
-                  : overview
-                    ? t('ollamaServiceOffline')
-                    : t('ollamaChecking')}
+                  : disabled
+                    ? t('ollamaDisabledStatus')
+                    : overview
+                      ? t('ollamaServiceOffline')
+                      : t('ollamaChecking')}
               </span>
-              <button type="button" className={styles.btn} onClick={() => void refresh()}>
-                <IconRefreshOutline16 />
-                {t('ollamaRefresh')}
-              </button>
               <button
                 type="button"
-                className={styles.iconBtn}
-                aria-label={t('ollamaConnectionSettings')}
-                title={t('ollamaConnectionSettings')}
-                onClick={() => {
-                  setConfigError(null)
-                  setConfigOpen(true)
-                }}
+                className={styles.btn}
+                disabled={refreshing || disabled}
+                onClick={() => void refresh()}
               >
-                <IconSettingsOutline16 />
+                {refreshing ? <Spinner /> : <IconRefreshOutline16 />}
+                {t('ollamaRefresh')}
               </button>
             </>
           }
         />
 
+        <div className={styles.toolbar}>
+          <div className={styles.toolbarGroup}>
+            <button
+              type="button"
+              className={`${styles.btn} ${online ? '' : styles.btnSoft}`}
+              disabled={disabled || launching || shuttingDown}
+              title={online ? t('ollamaShutdownHint') : t('ollamaLaunchHint')}
+              onClick={() => {
+                if (online) {
+                  void shutdown()
+                } else {
+                  void launch()
+                }
+              }}
+            >
+              {launching || shuttingDown ? (
+                <Spinner />
+              ) : online ? (
+                <IconStopFill16 />
+              ) : (
+                <IconPlayMediaOutline16 />
+              )}
+              {launching
+                ? t('ollamaLaunching')
+                : shuttingDown
+                  ? t('ollamaShuttingDown')
+                  : online
+                    ? t('ollamaShutdown')
+                    : t('ollamaLaunch')}
+            </button>
+            <button
+              type="button"
+              className={styles.btn}
+              disabled={disabled}
+              onClick={(event) => openConfig(event.currentTarget)}
+            >
+              <IconSettingsOutline16 />
+              {t('ollamaConnectionSettings')}
+            </button>
+            <button
+              type="button"
+              className={`${styles.btn} ${disabled ? styles.btnSoft : ''}`}
+              disabled={togglingDisabled}
+              onClick={() => void toggleDisabled()}
+            >
+              {togglingDisabled ? <Spinner /> : null}
+              {disabled ? t('ollamaEnable') : t('ollamaDisable')}
+            </button>
+          </div>
+          <button
+            type="button"
+            className={`${styles.btn} ${autoRefresh ? styles.btnSoft : ''}`}
+            aria-pressed={autoRefresh}
+            disabled={disabled}
+            title={t('ollamaAutoRefreshHint')}
+            onClick={() => setAutoRefresh((value) => !value)}
+          >
+            <span className={`${styles.autoDot} ${autoRefresh ? styles.autoDotOn : ''}`} />
+            {t('ollamaAutoRefresh')}
+          </button>
+        </div>
+
         {loading && !overview ? (
           <StateCard icon={<IconCpuOutline16 />} title={t('localModelsLoading')} />
+        ) : disabled ? (
+          <StateCard
+            icon={<IconCpuOutline16 />}
+            title={t('ollamaDisabledTitle')}
+            text={t('ollamaDisabledDescription')}
+          />
         ) : !online ? (
           <StateCard
             icon={<IconCpuOutline16 />}
@@ -204,7 +684,11 @@ export const AdminOllama = () => {
                 <Button variant="primary" size="s" onClick={() => void refresh()}>
                   {t('retry')}
                 </Button>
-                <Button variant="outlined" size="s" onClick={() => setConfigOpen(true)}>
+                <Button
+                  variant="outlined"
+                  size="s"
+                  onClick={(event) => openConfig(event.currentTarget)}
+                >
                   {t('ollamaConnectionSettings')}
                 </Button>
               </>
@@ -247,6 +731,27 @@ export const AdminOllama = () => {
               />
             </div>
 
+            <div className={styles.toolCard}>
+              <span className={styles.toolIcon}>
+                <IconPaperclipOutline16 />
+              </span>
+              <div className={styles.toolMain}>
+                <div className={styles.toolTitle}>{t('ollamaFileToolTitle')}</div>
+                <div className={styles.toolDesc}>{t('ollamaFileToolDescription')}</div>
+              </div>
+              <button
+                type="button"
+                aria-pressed={fileToolEnabled}
+                aria-label={t('ollamaFileToolTitle')}
+                className={`${styles.btn} ${fileToolEnabled ? styles.btnPrimary : styles.btnSoft}`}
+                disabled={togglingTool}
+                onClick={() => void toggleFileTool()}
+              >
+                {togglingTool ? <Spinner /> : null}
+                {fileToolEnabled ? t('ollamaFileToolOn') : t('ollamaFileToolOff')}
+              </button>
+            </div>
+
             <SectionHead
               icon={<IconPulseOutline16 />}
               title={t('ollamaRunningSection')}
@@ -258,30 +763,43 @@ export const AdminOllama = () => {
               <div className={styles.rowList}>
                 {running.map((model) => {
                   const info = modelByName.get(model.name)
-                  const disk = info ? info.size : model.size
+                  const settings = model.settings ?? DEFAULT_SETTINGS
                   return (
                     <div key={model.name} className={styles.rowCard}>
                       <span className={`${styles.statusDot} ${styles.statusDotOn}`} />
                       <div className={styles.rowMain}>
                         <div className={styles.rowName}>{model.name}</div>
                         <div className={styles.rowSub}>
-                          {[info?.details.quantizationLevel, formatBytes(disk)].filter(Boolean).join(' · ')}
+                          {info?.details.quantizationLevel ?? ''}
                         </div>
                       </div>
                       <div className={styles.rowMeta}>
                         <span>
-                          <IconChipOutline16 />
-                          {t('ollamaVramValue', { value: formatBytes(model.sizeVram) })}
-                        </span>
-                        <span>
                           <IconClockIcon />
-                          {expiresLabel(model.expiresAt)}
+                          {t('ollamaRemaining', { value: remainingLabel(model.expiresAt) })}
                         </span>
                         <span>
                           <IconDatabaseOutline16 />
-                          {t('ollamaDiskValue', { value: formatBytes(disk) })}
+                          {t('ollamaOccupied', { value: formatBytes(model.size) })}
+                        </span>
+                        <span title={model.processor}>
+                          <IconChipOutline16 />
+                          {model.processor || '—'}
                         </span>
                       </div>
+                      <button
+                        type="button"
+                        className={`${styles.metaButton} ${styles.summaryAction}`}
+                        title={t('ollamaSettingsEditHint')}
+                        aria-label={t('ollamaSettingsEditHint')}
+                        onClick={(event) => openSettings(model.name, true, event.currentTarget)}
+                      >
+                        <IconSettingsOutline16 />
+                        {t('ollamaSettingSummary', {
+                          context: formatContext(settings.numCtx),
+                          keepAlive: keepAliveLabel(settings.keepAlive),
+                        })}
+                      </button>
                       <div className={styles.rowActions}>
                         <button
                           type="button"
@@ -317,18 +835,6 @@ export const AdminOllama = () => {
                   onChange={(event) => setQuery(event.target.value)}
                 />
               </label>
-              <div className={styles.seg} role="group" aria-label={t('ollamaKeepAliveLabel')}>
-                {KEEP_ALIVE_OPTIONS.map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    className={overview?.keepAlive === option.value ? styles.segActive : undefined}
-                    onClick={() => changeKeepAlive(option.value)}
-                  >
-                    {t(option.key)}
-                  </button>
-                ))}
-              </div>
             </SectionHead>
 
             {filteredModels.length === 0 ? (
@@ -338,39 +844,79 @@ export const AdminOllama = () => {
               />
             ) : (
               <div className={styles.rowList}>
-                {filteredModels.map((model) => (
-                  <div key={model.name} className={styles.rowCard}>
-                    <span
-                      className={`${styles.statusDot} ${model.running ? styles.statusDotOn : ''}`}
-                    />
-                    <div className={styles.rowMain}>
-                      <div className={styles.rowName}>
-                        {model.name}
-                        {model.running ? <span className={`${styles.tag} ${styles.tagLocal}`}>{t('localModelsRunning')}</span> : null}
+                {filteredModels.map((model) => {
+                  const settings = model.settings ?? overview?.defaults ?? DEFAULT_SETTINGS
+                  const starting = startingModel === model.name
+                  return (
+                    <div key={model.name} className={styles.rowCard}>
+                      <span className={`${styles.statusDot} ${model.running ? styles.statusDotOn : ''}`} />
+                      <div className={styles.rowMain}>
+                        <div className={styles.rowName}>
+                          {model.name}
+                          {model.running ? (
+                            <span className={`${styles.tag} ${styles.tagLocal}`}>{t('localModelsRunning')}</span>
+                          ) : null}
+                        </div>
+                        <div className={styles.rowSub}>
+                          {[
+                            model.details.parameterSize,
+                            model.details.quantizationLevel,
+                            formatBytes(model.size),
+                            formatRelative(model.modifiedAt, locale),
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </div>
                       </div>
-                      <div className={styles.rowSub}>
-                        {[
-                          model.details.parameterSize,
-                          model.details.quantizationLevel,
-                          formatBytes(model.size),
-                          formatRelative(model.modifiedAt, locale),
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
+                      <div className={styles.rowMeta}>
+                        <button
+                          type="button"
+                          className={styles.metaButton}
+                          title={t('ollamaSettingsEditHint')}
+                          aria-label={t('ollamaSettingsEditHint')}
+                          onClick={(event) => openSettings(model.name, false, event.currentTarget)}
+                        >
+                          <IconSettingsOutline16 />
+                          {t('ollamaSettingSummary', {
+                            context: formatContext(settings.numCtx),
+                            keepAlive: keepAliveLabel(settings.keepAlive),
+                          })}
+                        </button>
+                      </div>
+                      <div className={styles.rowActions}>
+                        <button
+                          type="button"
+                          className={`${styles.btn} ${styles.btnSoft}`}
+                          onClick={() => useForChat(model.name)}
+                        >
+                          <IconBubbleOutline16 />
+                          {t('ollamaUseForChat')}
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.btn}
+                          disabled={startingModel !== null}
+                          onClick={() => void startModel(model.name)}
+                        >
+                          {starting ? (
+                            <Spinner />
+                          ) : model.running ? (
+                            <IconRefreshOutline16 />
+                          ) : (
+                            <IconPlayMediaOutline16 />
+                          )}
+                          {starting
+                            ? model.running
+                              ? t('ollamaRestarting')
+                              : t('ollamaStarting')
+                            : model.running
+                              ? t('ollamaRestart')
+                              : t('ollamaStart')}
+                        </button>
                       </div>
                     </div>
-                    <div className={styles.rowActions}>
-                      <button
-                        type="button"
-                        className={`${styles.btn} ${styles.btnSoft}`}
-                        onClick={() => useForChat(model.name)}
-                      >
-                        <IconBubbleOutline16 />
-                        {t('ollamaUseForChat')}
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  )
+                })}
               </div>
             )}
             <p className={styles.footnote}>{t('ollamaFootnote')}</p>
@@ -380,50 +926,143 @@ export const AdminOllama = () => {
         {loadError && online ? <p className={styles.formError}>{loadError}</p> : null}
       </div>
 
-      {configOpen ? (
-        <Modal
-          title={t('ollamaConnectionSettings')}
-          closable
-          onClose={() => {
-            if (!savingConfig) {
-              setConfigOpen(false)
-            }
-          }}
-          footer={
-            <>
-              <Button variant="outlined" disabled={savingConfig} onClick={() => setConfigOpen(false)}>
-                {t('cancel')}
-              </Button>
-              <Button variant="primary" disabled={savingConfig || !baseUrl.trim()} onClick={() => void saveConfig()}>
-                {t('save')}
-              </Button>
-            </>
-          }
-        >
-          <label className={styles.fieldLabel} htmlFor="ollama-base-url">
-            {t('ollamaBaseUrlLabel')}
-          </label>
-          <input
-            id="ollama-base-url"
-            className={styles.input}
-            value={baseUrl}
-            placeholder={t('ollamaBaseUrlPlaceholder')}
-            spellCheck={false}
-            autoFocus
-            onChange={(event) => setBaseUrl(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                void saveConfig()
-              }
-            }}
-          />
-          <div className={styles.formHint}>{t('ollamaBaseUrlHint')}</div>
-          {configError ? <div className={styles.formError}>{configError}</div> : null}
-        </Modal>
-      ) : null}
+      {configOpen
+        ? createPortal(
+            <div
+              ref={configFloatingRef}
+              className={styles.paramPopover}
+              style={configPosition ?? { top: 0, left: 0, visibility: 'hidden' }}
+            >
+              <div className={styles.popFields}>
+                <label className={styles.popField}>
+                  <span className={styles.popLabelRow}>
+                    <span className={styles.popLabel}>{t('ollamaBaseUrlLabel')}</span>
+                    <span className={styles.popRange}>{t('ollamaBaseUrlRange')}</span>
+                  </span>
+                  <input
+                    className={styles.popInput}
+                    value={configUrl}
+                    placeholder={t('ollamaBaseUrlPlaceholder')}
+                    spellCheck={false}
+                    autoFocus
+                    onChange={(event) => {
+                      setConfigUrl(event.target.value)
+                      setConfigError(null)
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') {
+                        void saveConfig()
+                      }
+                    }}
+                  />
+                </label>
+              </div>
+              {configError ? <div className={styles.popError}>{configError}</div> : null}
+              <div className={styles.popFooter}>
+                <button
+                  type="button"
+                  className={styles.popReset}
+                  onClick={() => {
+                    setConfigUrl(DEFAULT_OLLAMA_URL)
+                    setConfigError(null)
+                  }}
+                >
+                  {t('resetParameters')}
+                </button>
+                <button
+                  type="button"
+                  className={styles.popPrimary}
+                  disabled={savingConfig}
+                  onClick={() => void saveConfig()}
+                >
+                  {savingConfig ? <Spinner /> : null}
+                  {savingConfig ? t('ollamaSettingsSaving') : t('save')}
+                </button>
+              </div>
+            </div>,
+            document.body
+          )
+        : null}
+
+      {settingsTarget
+        ? createPortal(
+            <div
+              ref={settingsFloatingRef}
+              className={styles.paramPopover}
+              style={settingsPosition ?? { top: 0, left: 0, visibility: 'hidden' }}
+            >
+              <div className={styles.popFields}>
+                <label className={styles.popField}>
+                  <span className={styles.popLabelRow}>
+                    <span className={styles.popLabel}>{t('ollamaContextLabel')}</span>
+                    <span className={styles.popRange}>{t('ollamaContextRange')}</span>
+                  </span>
+                  <input
+                    className={`${styles.popInput} ${contextInvalid ? styles.popInvalid : ''}`}
+                    value={formContext}
+                    placeholder={t('ollamaContextPlaceholder')}
+                    spellCheck={false}
+                    autoFocus
+                    aria-invalid={contextInvalid}
+                    onChange={(event) => changeContext(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' && settingsTarget.running) {
+                        void restartModel()
+                      }
+                    }}
+                  />
+                </label>
+                <label className={styles.popField}>
+                  <span className={styles.popLabelRow}>
+                    <span className={styles.popLabel}>{t('ollamaKeepAliveFieldLabel')}</span>
+                    <span className={styles.popRange}>{t('ollamaKeepAliveRange')}</span>
+                  </span>
+                  <input
+                    className={`${styles.popInput} ${keepAliveInvalid ? styles.popInvalid : ''}`}
+                    value={formKeepAlive}
+                    placeholder={t('ollamaKeepAlivePlaceholder')}
+                    spellCheck={false}
+                    aria-invalid={keepAliveInvalid}
+                    onChange={(event) => changeKeepAlive(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' && settingsTarget.running) {
+                        void restartModel()
+                      }
+                    }}
+                  />
+                </label>
+              </div>
+              {formError ? <div className={styles.popError}>{formError}</div> : null}
+              <div className={styles.popFooter}>
+                <button type="button" className={styles.popReset} onClick={resetDefaults}>
+                  {t('resetParameters')}
+                </button>
+                {settingsTarget.running ? (
+                  <button
+                    type="button"
+                    className={styles.popPrimary}
+                    disabled={savingSettings}
+                    onClick={() => void restartModel()}
+                  >
+                    {savingSettings ? <Spinner /> : null}
+                    {savingSettings ? t('ollamaSettingsSaving') : t('ollamaSettings')}
+                  </button>
+                ) : null}
+              </div>
+            </div>,
+            document.body
+          )
+        : null}
     </div>
   )
 }
+
+/** 加载中的旋转图标 */
+const Spinner = () => (
+  <span className={styles.spin}>
+    <IconRefreshOutline16 />
+  </span>
+)
 
 /** 圆形时钟图标（与设计稿的元信息行一致） */
 const IconClockIcon = () => (

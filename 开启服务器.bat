@@ -2,7 +2,7 @@
 chcp 65001 >nul
 cd /d "%~dp0"
 
-python -c "import fastapi, uvicorn, httpx, cryptography, multipart" >nul 2>nul
+python -c "import fastapi, uvicorn, httpx, cryptography, multipart, pypdf" >nul 2>nul
 if errorlevel 1 (
   echo 正在安装后端依赖，首次运行需要稍等...
   python -m pip install -r requirements.txt

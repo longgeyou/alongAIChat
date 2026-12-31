@@ -36,6 +36,7 @@ DEFAULT_APP_SETTINGS: dict[str, Any] = {
     "fontFamily": "default",
     "provider": "deepseek",
     "ollamaModel": "",
+    "ollamaThink": False,
 }
 
 DEFAULT_BILLING: dict[str, Any] = {
@@ -306,6 +307,65 @@ def set_deepseek_config(api_key: str | None = None, base_url: str | None = None)
     return get_deepseek_public()
 
 
+DEFAULT_OLLAMA_NUM_CTX = 4096
+DEFAULT_OLLAMA_KEEP_ALIVE = 3600
+OLLAMA_DEFAULT_MODEL_SETTINGS: dict[str, int] = {
+    "numCtx": DEFAULT_OLLAMA_NUM_CTX,
+    "keepAlive": DEFAULT_OLLAMA_KEEP_ALIVE,
+}
+
+
+def get_ollama_model_settings_map() -> dict[str, dict[str, int]]:
+    """已保存的按模型设定（未保存的模型不出现在这里）。"""
+    data = _get_provider_row("ollama")
+    raw = data.get("modelSettings")
+    result: dict[str, dict[str, int]] = {}
+    if isinstance(raw, dict):
+        for name, item in raw.items():
+            if not isinstance(item, dict):
+                continue
+            entry: dict[str, int] = {}
+            num_ctx = item.get("numCtx")
+            if isinstance(num_ctx, int) and not isinstance(num_ctx, bool) and 1024 <= num_ctx <= 262144:
+                entry["numCtx"] = num_ctx
+            keep_alive = item.get("keepAlive")
+            if isinstance(keep_alive, int) and not isinstance(keep_alive, bool) and (
+                keep_alive == -1 or keep_alive > 0
+            ):
+                entry["keepAlive"] = keep_alive
+            if entry:
+                result[str(name)] = entry
+    return result
+
+
+def get_ollama_model_settings(model: str) -> dict[str, int]:
+    """某个模型生效的设定：已保存值覆盖默认值（上下文 4k、保持 1 小时）。"""
+    stored = get_ollama_model_settings_map().get(model, {})
+    return {
+        "numCtx": stored.get("numCtx", DEFAULT_OLLAMA_NUM_CTX),
+        "keepAlive": stored.get("keepAlive", DEFAULT_OLLAMA_KEEP_ALIVE),
+    }
+
+
+def set_ollama_model_settings(model: str, num_ctx: int, keep_alive: int) -> None:
+    data = _get_provider_row("ollama")
+    settings = data.get("modelSettings")
+    if not isinstance(settings, dict):
+        settings = {}
+    settings[model] = {"numCtx": int(num_ctx), "keepAlive": int(keep_alive)}
+    data["modelSettings"] = settings
+    _set_provider_row("ollama", data)
+
+
+def delete_ollama_model_settings(model: str) -> None:
+    data = _get_provider_row("ollama")
+    settings = data.get("modelSettings")
+    if isinstance(settings, dict) and model in settings:
+        del settings[model]
+        data["modelSettings"] = settings
+        _set_provider_row("ollama", data)
+
+
 def get_ollama_config() -> dict[str, Any]:
     data = _get_provider_row("ollama")
     keep_alive = str(data.get("keepAlive", "5m"))
@@ -314,15 +374,28 @@ def get_ollama_config() -> dict[str, Any]:
     return {
         "baseUrl": str(data.get("baseUrl") or config.DEFAULT_OLLAMA_BASE_URL).rstrip("/"),
         "keepAlive": keep_alive,
+        "disabled": bool(data.get("disabled")),
+        "fileToolEnabled": bool(data.get("fileToolEnabled", True)),
+        "defaults": dict(OLLAMA_DEFAULT_MODEL_SETTINGS),
+        "modelSettings": get_ollama_model_settings_map(),
     }
 
 
-def set_ollama_config(base_url: str | None = None, keep_alive: str | None = None) -> dict[str, Any]:
+def set_ollama_config(
+    base_url: str | None = None,
+    keep_alive: str | None = None,
+    disabled: bool | None = None,
+    file_tool_enabled: bool | None = None,
+) -> dict[str, Any]:
     data = _get_provider_row("ollama")
     if base_url is not None and base_url.strip():
         data["baseUrl"] = base_url.strip().rstrip("/")
     if keep_alive is not None and keep_alive in ("5m", "30m", "1h", "-1"):
         data["keepAlive"] = keep_alive
+    if disabled is not None:
+        data["disabled"] = bool(disabled)
+    if file_tool_enabled is not None:
+        data["fileToolEnabled"] = bool(file_tool_enabled)
     _set_provider_row("ollama", data)
     return get_ollama_config()
 

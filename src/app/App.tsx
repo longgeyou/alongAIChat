@@ -150,15 +150,18 @@ export const App = () => {
           ) : null}
           <div className={styles.content}>
             {view !== 'chat' ? (
-              view === 'ollama' ? (
-                <AdminOllama />
-              ) : view === 'users' ? (
-                <AdminUsers />
-              ) : view === 'stats' ? (
-                <AdminStats />
-              ) : (
-                <AdminBackend />
-              )
+              <>
+                {siderCollapsed ? <CollapsedSider /> : null}
+                {view === 'ollama' ? (
+                  <AdminOllama siderCollapsed={siderCollapsed} />
+                ) : view === 'users' ? (
+                  <AdminUsers siderCollapsed={siderCollapsed} />
+                ) : view === 'stats' ? (
+                  <AdminStats siderCollapsed={siderCollapsed} />
+                ) : (
+                  <AdminBackend siderCollapsed={siderCollapsed} />
+                )}
+              </>
             ) : (
               <>
             {siderCollapsed ? <CollapsedSider /> : null}

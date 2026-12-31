@@ -102,12 +102,14 @@ export const applyEvent = (
     case 'content_block_start': {
       blockIndexes.delete(event.index)
       const block = toReplyBlock(event.content_block, now)
+      const started: AssistantMessage =
+        next.firstTokenAt === undefined ? { ...next, firstTokenAt: now } : next
       if (!block) {
         // 客户端工具内容不保存；未完成的工具往返也不能作为续写前缀。
-        return event.content_block.type === 'tool_use' ? { ...next, prefix: false } : next
+        return event.content_block.type === 'tool_use' ? { ...started, prefix: false } : started
       }
-      blockIndexes.set(event.index, next.blocks.length)
-      return { ...next, blocks: [...next.blocks, block] }
+      blockIndexes.set(event.index, started.blocks.length)
+      return { ...started, blocks: [...started.blocks, block] }
     }
     case 'content_block_delta': {
       const index = blockIndexes.get(event.index)
@@ -143,13 +145,21 @@ export const applyEvent = (
           : block
       )
     }
-    case 'message_delta':
+    case 'message_delta': {
+      const generationMs =
+        typeof event.generation_ms === 'number' &&
+        Number.isFinite(event.generation_ms) &&
+        event.generation_ms > 0
+          ? event.generation_ms
+          : undefined
       return {
         ...next,
         stopReason: event.delta.stop_reason,
         stopDetails: event.delta.stop_details,
         usage: event.usage ? mergeUsage(next.usage, event.usage) : next.usage,
+        ...(generationMs !== undefined ? { generationMs } : {}),
       }
+    }
     default:
       return next
   }

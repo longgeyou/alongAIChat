@@ -59,7 +59,7 @@ const EMPTY_DAILY: StatsResponse['daily'] = []
 const EMPTY_MODELS: StatsResponse['models'] = []
 
 /** 统计：用户、会话、模型调用、Token 用量与计费概览 */
-export const AdminStats = () => {
+export const AdminStats = ({ siderCollapsed = false }: { siderCollapsed?: boolean }) => {
   const t = useTranslate()
   const locale = useLocale()
   const [days, setDays] = useState(30)
@@ -93,7 +93,7 @@ export const AdminStats = () => {
   const maxModelCalls = useMemo(() => Math.max(1, ...models.map((item) => item.calls)), [models])
 
   return (
-    <div className={styles.page}>
+    <div className={siderCollapsed ? `${styles.page} ${styles.pageCollapsed}` : styles.page}>
       <div className={styles.inner}>
         <PageHeader
           eyebrow={t('adminStatsEyebrow')}

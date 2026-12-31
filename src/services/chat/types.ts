@@ -109,6 +109,10 @@ export type AssistantMessage = MessageBranch & {
   stopDetails?: StopDetails
   /** 最近一次请求的用量，续写后更新 */
   usage?: MessageUsage
+  /** 首个内容块到达的时间戳（毫秒），用于 TTFT 与纯生成耗时 */
+  firstTokenAt?: number
+  /** 纯生成耗时（毫秒）；本地 Ollama 来自 eval_duration，云端模型缺省时按首 token 到结束估算 */
+  generationMs?: number
   error?: {
     /** upload：发送前补传附件失败，请求没有发出 */
     kind: ApiErrorKind | 'upload'

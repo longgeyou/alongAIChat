@@ -300,7 +300,7 @@ export const bindChatPersistence = () => {
 /** 按当前参数创建回复：把模型、思考强度、输出限制和温度一起作为本轮快照保存。 */
 const createReply = (): AssistantMessage => {
   const settings = useSettings.getState()
-  if (settings.provider === 'ollama' && settings.ollamaModel) {
+  if (settings.provider === 'ollama' && settings.ollamaModel && !settings.ollamaDisabled) {
     return {
       id: createId(),
       role: 'assistant',
@@ -337,15 +337,28 @@ const createReply = (): AssistantMessage => {
 
 /** 把历史中可用的问答轮次与本次提问转换为 Ollama 的 messages 数组。 */
 const toOllamaMessages = (history: Message[], question: UserMessage): OllamaChatMessage[] => {
-  const messages: OllamaChatMessage[] = [{ role: 'system', content: SYSTEM_PROMPT }]
+  // Ollama 本地模型不携带 DeepSeek 身份提示词，模型按自身身份作答
+  const messages: OllamaChatMessage[] = []
+  const fileRefs = (files: FileAttachment[]) =>
+    files.map((file) => ({
+      id: file.id,
+      name: file.name,
+      isImage: file.isImage,
+      mimeType: file.mimeType,
+    }))
+  const includeFiles = useSettings.getState().ollamaFileToolEnabled
+  const pushUser = (user: UserMessage) => {
+    const files = includeFiles && user.files.length > 0 ? fileRefs(user.files) : undefined
+    messages.push({ role: 'user', content: user.content, ...(files ? { files } : {}) })
+  }
   for (const [user, reply] of getContextRounds(history)) {
-    messages.push({ role: 'user', content: user.content })
+    pushUser(user)
     const text = getReplyText(reply)
     if (text) {
       messages.push({ role: 'assistant', content: text })
     }
   }
-  messages.push({ role: 'user', content: question.content })
+  pushUser(question)
   return messages
 }
 
@@ -1175,7 +1188,7 @@ const waitForRetry = (attempt: number, signal: AbortSignal) =>
  */
 const streamReply = async (sessionId: string, initial: AssistantMessage, request: Request) => {
   const controller = new AbortController()
-  const isOllama = initial.provider === 'ollama'
+  const isOllama = initial.provider === 'ollama' && !useSettings.getState().ollamaDisabled
   const model = initial.model ?? MODEL
   /** v4-pro 与本地模型不支持服务端工具与自动标题，请求里必须完全省略这些能力。 */
   const supportsServerTools = !isOllama && model === 'deepseek-flash'

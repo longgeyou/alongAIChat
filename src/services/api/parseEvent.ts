@@ -260,6 +260,12 @@ export const readMessageEvent = (value: unknown): MessageStreamEvent | null => {
           title: isOptionalString(value.delta.title) ? value.delta.title : undefined,
         },
         usage: readUsageDelta(value.usage),
+        generation_ms:
+          typeof value.generation_ms === 'number' &&
+          Number.isFinite(value.generation_ms) &&
+          value.generation_ms > 0
+            ? value.generation_ms
+            : undefined,
       } as MessageStreamEvent
     case 'message_stop':
       break
