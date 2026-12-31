@@ -1,0 +1,59 @@
+.checkbox {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 1.5px solid var(--dsw-alias-border-l2);
+  border-radius: 4px;
+  background-color: transparent;
+  color: var(--dsw-alias-label-caption);
+  cursor: pointer;
+  transition:
+    background-color 0.16s ease,
+    border-color 0.16s ease,
+    transform 0.16s ease;
+
+  &:hover {
+    border-color: var(--dsw-alias-brand-primary);
+  }
+
+  &:active {
+    transform: scale(0.9);
+  }
+}
+
+.checked {
+  border-color: var(--dsw-alias-brand-primary);
+  background-color: var(--dsw-alias-brand-primary);
+  color: #fff;
+}
+
+.mark {
+  stroke-dasharray: 12;
+  stroke-dashoffset: 0;
+  animation: draw 0.18s ease-out;
+}
+
+@keyframes draw {
+  from {
+    stroke-dashoffset: 12;
+  }
+
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .checkbox {
+    transition: none;
+  }
+
+  .mark {
+    animation: none;
+  }
+}

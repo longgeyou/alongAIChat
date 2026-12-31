@@ -18,6 +18,15 @@
     color: var(--dsw-alias-brand-primary-invert);
   }
 
+  &.selected,
+  &.selectable:hover {
+    background-color: var(--dsw-alias-interactive-bg-hover);
+  }
+
+  &.selected {
+    background-color: var(--dsw-alias-interactive-bg-active);
+  }
+
   @media (hover: hover) {
     &:not(.active):hover {
       background-color: var(--dsw-specific-sidebar-nav-item-hover);
@@ -34,6 +43,15 @@
       }
     }
   }
+}
+
+.archived .title,
+.archived .time {
+  opacity: 0.5;
+}
+
+.selectable .action {
+  display: none;
 }
 
 .title {

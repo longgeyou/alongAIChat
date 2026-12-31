@@ -17,6 +17,7 @@ import type { SessionSummary } from '../../services/chat/types.js'
 import { IconButton } from '../base/IconButton.js'
 import { Menu } from '../base/Menu.js'
 import { closeMobileSider } from './mobileSiderState.js'
+import { SidebarCheckbox } from './SidebarCheckbox.js'
 import styles from './SessionItem.module.css'
 
 export const SessionItem = ({
@@ -25,11 +26,16 @@ export const SessionItem = ({
   depth,
   showTime,
   timeLabel,
+  selectable,
+  selected,
+  onToggleSelect,
   dragging,
   dropPosition,
   draggable,
   onDelete,
   onMove,
+  onSelect,
+  actions = true,
   onDragStart,
   onDragOver,
   onDrop,
@@ -40,11 +46,16 @@ export const SessionItem = ({
   depth: number
   showTime: boolean
   timeLabel: string
+  selectable?: boolean
+  selected?: boolean
+  onToggleSelect?: () => void
   dragging?: boolean
   dropPosition?: 'before' | 'after' | null
   draggable?: boolean
   onDelete: () => void
   onMove: () => void
+  onSelect?: () => void
+  actions?: boolean
   onDragStart?: (event: DragEvent<HTMLDivElement>) => void
   onDragOver?: (event: DragEvent<HTMLDivElement>) => void
   onDrop?: (event: DragEvent<HTMLDivElement>) => void
@@ -85,6 +96,9 @@ export const SessionItem = ({
       className={clsx(
         styles.item,
         active && styles.active,
+        session.archived && styles.archived,
+        selectable && styles.selectable,
+        selected && styles.selected,
         dragging && styles.dragging,
         dropPosition === 'before' && styles.dropBefore,
         dropPosition === 'after' && styles.dropAfter
@@ -97,17 +111,33 @@ export const SessionItem = ({
       onDrop={onDrop}
       onDragEnd={onDragEnd}
       onClick={() => {
-        selectSession(session.id)
+        if (selectable) {
+          onToggleSelect?.()
+          return
+        }
+        if (onSelect) {
+          onSelect()
+        } else {
+          selectSession(session.id)
+        }
         closeMobileSider()
       }}
     >
+      {selectable ? (
+        <SidebarCheckbox
+          checked={Boolean(selected)}
+          label={displayTitle}
+          onChange={() => onToggleSelect?.()}
+        />
+      ) : null}
       <div className={styles.title}>{displayTitle}</div>
       {showTime ? <span className={styles.time}>{timeLabel}</span> : null}
-      <div
-        className={styles.action}
-        onClick={(event) => event.stopPropagation()}
-        onDragStart={(event) => event.preventDefault()}
-      >
+      {actions ? (
+        <div
+          className={styles.action}
+          onClick={(event) => event.stopPropagation()}
+          onDragStart={(event) => event.preventDefault()}
+        >
         <IconButton
           icon={<IconArchiveOutline16 />}
           tooltip={session.archived ? t('sessionItemMenuUnarchiveOption') : t('archive')}
@@ -140,7 +170,8 @@ export const SessionItem = ({
             <IconButton icon={<IconEllipsisOutline16 />} aria-label={t('more')} onClick={toggle} />
           )}
         </Menu>
-      </div>
+        </div>
+      ) : null}
     </div>
   )
 }

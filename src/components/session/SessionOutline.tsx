@@ -1,10 +1,17 @@
 import clsx from 'clsx'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { useTranslate } from '../../i18n/index.js'
 import { getVisibleMessages } from '../../services/chat/branches.js'
-import { useSettings } from '../../services/settings.js'
+import {
+  OUTLINE_WIDTH_MAX,
+  OUTLINE_WIDTH_MIN,
+  setOutlineEnabled,
+  setOutlineWidth,
+  useSettings,
+} from '../../services/settings.js'
 import type { Session } from '../../services/chat/types.js'
-import { IconChevronRightOutline14 } from '../base/icons.js'
+import { IconButton } from '../base/IconButton.js'
+import { IconEyeOffOutline16, IconPanelRightOutline16 } from '../base/icons.js'
 import styles from './SessionView.module.css'
 
 const QUESTION_LIMIT = 48
@@ -33,7 +40,9 @@ export const SessionOutline = ({ session }: { session: Session }) => {
   )
   const outlineEnabled = useSettings((state) => state.outlineEnabled)
   const defaultCollapsed = useSettings((state) => state.outlineDefaultCollapsed)
+  const outlineWidth = useSettings((state) => state.outlineWidth)
   const [collapsed, setCollapsed] = useState(defaultCollapsed)
+  const [resizingWidth, setResizingWidth] = useState<number | null>(null)
   const [activeId, setActiveId] = useState<string | null>(questions[0]?.id ?? null)
 
   // 设置里的“默认状态”变化时，当前会话立即跟随，而不是等下次打开。
@@ -75,64 +84,117 @@ export const SessionOutline = ({ session }: { session: Session }) => {
     return null
   }
 
-  if (collapsed) {
-    return (
-      <aside
-        className={clsx(styles.outline, styles.outlineCollapsed)}
-        aria-label={t('sessionOutline')}
-      >
-        <button
-          type="button"
-          className={styles.outlineExpand}
-          aria-label={t('outlineExpandRail')}
-          title={t('outlineExpandRail')}
-          onClick={() => setCollapsed(false)}
-        >
-          <span className={styles.outlineExpandIcon}>
-            <IconChevronRightOutline14 />
-          </span>
-          <span className={styles.outlineExpandText}>{t('sessionOutline')}</span>
-        </button>
-      </aside>
-    )
+  const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (collapsed) {
+      return
+    }
+    event.preventDefault()
+    const startX = event.clientX
+    const startWidth = resizingWidth ?? outlineWidth
+    let latest = startWidth
+    const onMove = (moveEvent: PointerEvent) => {
+      latest = Math.min(
+        OUTLINE_WIDTH_MAX,
+        Math.max(OUTLINE_WIDTH_MIN, Math.round(startWidth + startX - moveEvent.clientX))
+      )
+      setResizingWidth(latest)
+    }
+    const finish = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', finish)
+      window.removeEventListener('pointercancel', finish)
+      document.body.style.removeProperty('cursor')
+      document.body.style.removeProperty('user-select')
+      setResizingWidth(null)
+      setOutlineWidth(latest)
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', finish)
+    window.addEventListener('pointercancel', finish)
+    document.body.style.cursor = 'col-resize'
+    document.body.style.userSelect = 'none'
   }
 
   return (
-    <aside className={styles.outline} aria-label={t('sessionOutline')}>
-      <div className={styles.outlineHeader}>
-        <div className={styles.outlineTitle}>{t('sessionOutline')}</div>
-        <button
-          type="button"
-          className={styles.outlineToggle}
-          aria-label={t('outlineCollapse')}
-          title={t('outlineCollapse')}
-          onClick={() => setCollapsed(true)}
-        >
-          {t('outlineCollapse')}
-          <IconChevronRightOutline14 />
-        </button>
-      </div>
-      <nav className={styles.outlineNav}>
-        {questions.map((question, index) => (
-          <button
-            key={question.id}
-            type="button"
-            className={clsx(styles.outlineItem, question.id === activeId && styles.outlineItemActive)}
-            aria-current={question.id === activeId ? 'true' : undefined}
-            title={question.label}
-            onClick={() => {
-              const node = document.querySelector<HTMLElement>(
-                `[data-question-id="${CSS.escape(question.id)}"]`
-              )
-              node?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-              setActiveId(question.id)
-            }}
-          >
-            <span className={styles.outlineIndex}>{index + 1}</span>
-            <span className={styles.outlineLabel}>{question.label}</span>
-          </button>
-        ))}
-      </nav>
-    </aside>
+    <>
+      <aside
+        className={clsx(
+          styles.outline,
+          collapsed && styles.outlineCollapsed,
+          resizingWidth !== null && styles.outlineResizing
+        )}
+        style={collapsed ? undefined : { width: resizingWidth ?? outlineWidth }}
+        aria-label={t('sessionOutline')}
+        aria-hidden={collapsed || undefined}
+      >
+        {collapsed ? null : (
+          <div
+            className={clsx(
+              styles.outlineResizeHandle,
+              resizingWidth !== null && styles.outlineResizeHandleActive
+            )}
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={t('resizeSidebar')}
+            onPointerDown={startResize}
+          />
+        )}
+        <div className={styles.outlineExpanded}>
+          <div className={styles.outlineHeader}>
+            <IconButton
+              size="m"
+              icon={<IconPanelRightOutline16 />}
+              tooltip={t('collapseSiderbarButton')}
+              tooltipPlacement="bottom"
+              onClick={() => setCollapsed(true)}
+            />
+          </div>
+          <nav className={styles.outlineNav}>
+            {questions.map((question, index) => (
+              <button
+                key={question.id}
+                type="button"
+                className={clsx(
+                  styles.outlineItem,
+                  question.id === activeId && styles.outlineItemActive
+                )}
+                aria-current={question.id === activeId ? 'true' : undefined}
+                title={question.label}
+                onClick={() => {
+                  const node = document.querySelector<HTMLElement>(
+                    `[data-question-id="${CSS.escape(question.id)}"]`
+                  )
+                  node?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                  setActiveId(question.id)
+                }}
+              >
+                <span className={styles.outlineIndex}>{index + 1}</span>
+                <span className={styles.outlineLabel}>{question.label}</span>
+              </button>
+            ))}
+          </nav>
+        </div>
+      </aside>
+      {collapsed ? (
+        <div className={styles.outlineCollapsedGroup}>
+          <IconButton
+            size="m"
+            tone="primary"
+            icon={<IconPanelRightOutline16 />}
+            tooltip={t('expandSiderbarButton')}
+            tooltipPlacement="bottom"
+            onClick={() => setCollapsed(false)}
+          />
+          <IconButton
+            size="m"
+            tone="primary"
+            icon={<IconEyeOffOutline16 />}
+            tooltip={t('outlineHide')}
+            tooltipPlacement="bottom"
+            onClick={() => setOutlineEnabled(false)}
+          />
+        </div>
+      ) : null}
+    </>
   )
 }

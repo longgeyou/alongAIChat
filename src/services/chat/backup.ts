@@ -1,6 +1,8 @@
 import { formatDate } from '../../utils/format.js'
 import * as db from './db.js'
 import type { ImportProgressCallback } from './history/importArchive.js'
+import { useSessionGroups } from './sessionGroupStore.js'
+import { useSidebarLayout } from './sidebarLayout.js'
 import { replaceHistory, useChatStore } from './store.js'
 import type { Session } from './types.js'
 
@@ -19,9 +21,13 @@ const backupFileName = (date: Date) => `deepseek_data-${formatDate(date)}.zip`
 const textFileName = (date: Date) => `bosimaoyou_chats-${formatDate(date)}.zip`
 
 // 列表和已加载内容保留导出开始时的快照；未打开的会话逐条读取，不填满详情缓存。
-async function* readSessions(): AsyncGenerator<Session> {
+// 传入 ids 时只读取选中的会话，用于多选导出。
+async function* readSessions(ids?: Set<string>): AsyncGenerator<Session> {
   const { sessions, sessionCache } = useChatStore.getState()
   for (const summary of sessions) {
+    if (ids && !ids.has(summary.id)) {
+      continue
+    }
     const session = Object.hasOwn(sessionCache, summary.id)
       ? sessionCache[summary.id]
       : await db.loadSession(summary.id)
@@ -42,12 +48,26 @@ export const exportHistory = (): Promise<{ name: string; blob: Blob }> =>
     return { name: backupFileName(now), blob }
   })
 
+const buildTextArchive = async (sessions: AsyncIterable<Session>): Promise<Blob> => {
+  const { exportTextArchive } = await import('./history/exportText.js')
+  const { groups } = useSessionGroups.getState()
+  const { order, sortMode } = useSidebarLayout.getState()
+  return exportTextArchive(sessions, { groups, order, sortMode })
+}
+
 /** 导出为纯文本 ZIP：每个会话一个 TXT，只包含问题和回答正文。 */
 export const exportHistoryText = (): Promise<{ name: string; blob: Blob }> =>
   enqueueBackup(async () => {
-    const { exportTextArchive } = await import('./history/exportText.js')
     const now = new Date()
-    const blob = await exportTextArchive(readSessions())
+    const blob = await buildTextArchive(readSessions())
+    return { name: textFileName(now), blob }
+  })
+
+/** 多选导出：只导出选中的会话，仍按左侧栏分组目录结构放置（保留其所在分组路径）。 */
+export const exportSelectedHistoryText = (ids: string[]): Promise<{ name: string; blob: Blob }> =>
+  enqueueBackup(async () => {
+    const now = new Date()
+    const blob = await buildTextArchive(readSessions(new Set(ids)))
     return { name: textFileName(now), blob }
   })
 

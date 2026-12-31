@@ -1,12 +1,14 @@
 import clsx from 'clsx'
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
+  IconCheckOutline16,
+  IconChevronDownOutline14,
+  IconChevronRightOutline14,
   IconGlobeLanguageOutline14,
   IconPaperclipOutline16,
   IconSendOutline16,
-  IconSettingsOutline16,
   IconStopFill16,
-  IconThinkOutline14,
 } from '../base/icons.js'
 import {
   MAX_TOKENS_LIMIT,
@@ -33,6 +35,7 @@ import {
 } from '../../services/chat/drafts.js'
 import { stopReadAloud } from '../../services/speech/readAloud.js'
 import { IconButton } from '../base/IconButton.js'
+import { useAnchoredPosition, useDismiss } from '../base/anchored.js'
 import { Tooltip } from '../base/Tooltip.js'
 import { ensureApiKey } from '../settings/settingsDialogState.js'
 import { DragMask, useFileDrop } from './DragMask.js'
@@ -45,7 +48,14 @@ import { Spectrum } from './Spectrum.js'
 import { useTranslate } from '../../i18n/index.js'
 import styles from './ChatInput.module.css'
 
-/** 输入框：自适应高度的文本框 + 文件 + 深度思考与智能搜索开关 + 语音输入 + 发送 / 停止 */
+const MODEL_LABELS: Record<ChatModel, string> = {
+  'deepseek-flash': 'DeepSeek-V4.1-Flash',
+  'deepseek-v4-pro': 'DeepSeek-V4-Pro',
+}
+
+const REASONING_OPTIONS: readonly ReasoningEffort[] = ['none', 'low', 'high', 'max']
+
+/** 输入框：自适应高度的文本框 + 语音 / 上传 / 智能搜索 + 模型选择与发送 */
 export const ChatInput = memo(function ChatInput({ sessionId }: { sessionId: string | null }) {
   // 切换目标时释放录音、转写和 DOM 状态；文字与附件由草稿服务保留。
   return <Input key={sessionId === null ? 'new' : `session:${sessionId}`} sessionId={sessionId} />
@@ -61,17 +71,43 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
     (state) => sessionId !== null && Object.hasOwn(state.streaming, sessionId)
   )
   const reasoningEffort = useSettings((state) => state.reasoningEffort)
-  const thinking = reasoningEffort !== 'none'
   const importingHistory = useChatStore((state) => state.importingHistory)
   const isMobile = useIsMobile()
   const model = useSettings((state) => state.model)
   const search = useSettings((state) => state.search)
   const serverToolsUnavailable = model === 'deepseek-v4-pro'
   const attachmentsUnavailable = serverToolsUnavailable
-  const [parametersOpen, setParametersOpen] = useState(false)
+  const [modelMenuOpen, setModelMenuOpen] = useState(false)
+  const [modelMenuView, setModelMenuView] = useState<'root' | 'model' | 'effort' | 'advanced'>(
+    'root'
+  )
   const fileInputRef = useRef<HTMLInputElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const togglesRef = useRef<HTMLDivElement>(null)
+  const {
+    anchorRef: modelAnchorRef,
+    floatingRef: modelFloatingRef,
+    position: modelMenuPosition,
+  } = useAnchoredPosition<HTMLButtonElement, HTMLDivElement>(modelMenuOpen, {
+    side: 'top',
+    align: 'end',
+    offset: 8,
+  })
+  const closeModelMenu = () => {
+    setModelMenuOpen(false)
+    setModelMenuView('root')
+  }
+  useDismiss(modelMenuOpen, [modelAnchorRef, modelFloatingRef], closeModelMenu)
+  const effortLabel = (effort: ReasoningEffort) =>
+    t(
+      effort === 'none'
+        ? 'reasoningEffortNone'
+        : effort === 'low'
+          ? 'reasoningEffortLow'
+          : effort === 'high'
+            ? 'reasoningEffortHigh'
+            : 'reasoningEffortMax'
+    )
 
   useLayoutEffect(() => {
     const toggles = togglesRef.current
@@ -236,61 +272,9 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
           {`${text}\n`}
         </div>
       </div>
-      {parametersOpen ? <ParameterPanel /> : null}
       <div className={styles.functionRow}>
-        {/* 深度思考 / 智能搜索开关，tooltip 在按钮上方 */}
+        {/* 左侧：语音输入 / 上传文件 / 智能搜索 */}
         <div ref={togglesRef} className={styles.toggles}>
-          <Tooltip content={t('deactivatedThinkTooltip')}>
-            <button
-              type="button"
-              className={clsx(styles.toggle, thinking && styles.selected)}
-              aria-label={t('thinkingSwitch')}
-              aria-pressed={thinking}
-              onClick={() => setReasoningEffort(thinking ? 'none' : 'high')}
-            >
-              <IconThinkOutline14 />
-              <span className={styles.toggleLabel}>{t('thinkingSwitch')}</span>
-            </button>
-          </Tooltip>
-          <Tooltip
-            content={
-              serverToolsUnavailable
-                ? t('searchUnavailablePro')
-                : t('deactivatedSearchTooltip')
-            }
-          >
-            <button
-              type="button"
-              className={clsx(
-                styles.toggle,
-                search && !serverToolsUnavailable && styles.selected,
-                serverToolsUnavailable && styles.toggleUnavailable
-              )}
-              aria-label={t('search')}
-              aria-pressed={search}
-              aria-disabled={serverToolsUnavailable}
-              onClick={() => {
-                if (!serverToolsUnavailable) {
-                  setSearch(!search)
-                }
-              }}
-            >
-              <IconGlobeLanguageOutline14 />
-              <span className={styles.toggleLabel}>{t('search')}</span>
-            </button>
-          </Tooltip>
-          <button
-            type="button"
-            className={clsx(styles.toggle, parametersOpen && styles.selected)}
-            aria-label={t('parameters')}
-            aria-expanded={parametersOpen}
-            onClick={() => setParametersOpen((value) => !value)}
-          >
-            <IconSettingsOutline16 />
-            <span className={styles.toggleLabel}>{t('parameters')}</span>
-          </button>
-        </div>
-        <div className={styles.right}>
           <VoiceButton
             status={voice.status}
             disabled={!voice.available}
@@ -323,6 +307,57 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
               event.target.value = ''
             }}
           />
+          <Tooltip
+            content={
+              serverToolsUnavailable
+                ? t('searchUnavailablePro')
+                : t('deactivatedSearchTooltip')
+            }
+          >
+            <button
+              type="button"
+              className={clsx(
+                styles.toggle,
+                search && !serverToolsUnavailable && styles.selected,
+                serverToolsUnavailable && styles.toggleUnavailable
+              )}
+              aria-label={t('search')}
+              aria-pressed={search}
+              aria-disabled={serverToolsUnavailable}
+              onClick={() => {
+                if (!serverToolsUnavailable) {
+                  setSearch(!search)
+                }
+              }}
+            >
+              <IconGlobeLanguageOutline14 />
+              <span className={styles.toggleLabel}>{t('search')}</span>
+            </button>
+          </Tooltip>
+        </div>
+        {/* 右侧：模型选择和参数 + 提交 */}
+        <div className={styles.right}>
+          <button
+            ref={modelAnchorRef}
+            type="button"
+            className={clsx(styles.modelTrigger, modelMenuOpen && styles.modelTriggerOpen)}
+            aria-haspopup="menu"
+            aria-expanded={modelMenuOpen}
+            onClick={() => {
+              if (modelMenuOpen) {
+                closeModelMenu()
+              } else {
+                setModelMenuView('root')
+                setModelMenuOpen(true)
+              }
+            }}
+          >
+            <span className={styles.modelTriggerName}>{MODEL_LABELS[model]}</span>
+            <span className={styles.modelTriggerEffort}>{effortLabel(reasoningEffort)}</span>
+            <span className={styles.modelTriggerArrow}>
+              <IconChevronDownOutline14 />
+            </span>
+          </button>
           {streaming && sessionId ? (
             <button
               type="button"
@@ -348,19 +383,142 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
           )}
         </div>
       </div>
+      {modelMenuOpen
+        ? createPortal(
+            <div
+              ref={modelFloatingRef}
+              className={clsx(
+                styles.modelMenu,
+                modelMenuView === 'advanced' && styles.modelMenuWide
+              )}
+              style={modelMenuPosition ?? { top: 0, left: 0, visibility: 'hidden' }}
+              role="menu"
+            >
+              {modelMenuView === 'root' ? (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={styles.modelMenuRow}
+                    onClick={() => setModelMenuView('model')}
+                  >
+                    <span>{t('modelMenuModel')}</span>
+                    <span className={styles.modelMenuValue}>
+                      {MODEL_LABELS[model]}
+                      <IconChevronRightOutline14 />
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={styles.modelMenuRow}
+                    onClick={() => setModelMenuView('effort')}
+                  >
+                    <span>{t('modelMenuReasoning')}</span>
+                    <span className={styles.modelMenuValue}>
+                      {effortLabel(reasoningEffort)}
+                      <IconChevronRightOutline14 />
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={styles.modelMenuRow}
+                    onClick={() => setModelMenuView('advanced')}
+                  >
+                    <span>{t('modelMenuAdvanced')}</span>
+                    <span className={styles.modelMenuValue}>
+                      <IconChevronRightOutline14 />
+                    </span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <div className={styles.modelMenuHeader}>
+                    <button
+                      type="button"
+                      className={styles.modelMenuBack}
+                      aria-label={t('back')}
+                      onClick={() => setModelMenuView('root')}
+                    >
+                      <span className={styles.modelMenuBackIcon}>
+                        <IconChevronRightOutline14 />
+                      </span>
+                    </button>
+                    <span className={styles.modelMenuTitle}>
+                      {modelMenuView === 'model'
+                        ? t('modelMenuModel')
+                        : modelMenuView === 'effort'
+                          ? t('modelMenuReasoning')
+                          : t('modelMenuAdvanced')}
+                    </span>
+                  </div>
+                  {modelMenuView === 'model' ? (
+                    <div className={styles.modelMenuList}>
+                      {MODELS.map((item) => (
+                        <button
+                          key={item}
+                          type="button"
+                          role="menuitem"
+                          className={clsx(
+                            styles.modelMenuRow,
+                            model === item && styles.modelMenuRowActive
+                          )}
+                          onClick={() => {
+                            setModel(item)
+                            if (item === 'deepseek-v4-pro') {
+                              setSearch(false)
+                            }
+                            closeModelMenu()
+                          }}
+                        >
+                          <span>{MODEL_LABELS[item]}</span>
+                          {model === item ? <IconCheckOutline16 /> : null}
+                        </button>
+                      ))}
+                    </div>
+                  ) : modelMenuView === 'effort' ? (
+                    <div className={styles.modelMenuList}>
+                      {REASONING_OPTIONS.map((item) => (
+                        <button
+                          key={item}
+                          type="button"
+                          role="menuitem"
+                          className={clsx(
+                            styles.modelMenuRow,
+                            reasoningEffort === item && styles.modelMenuRowActive
+                          )}
+                          onClick={() => {
+                            setReasoningEffort(item)
+                            closeModelMenu()
+                          }}
+                        >
+                          <span>{effortLabel(item)}</span>
+                          {reasoningEffort === item ? <IconCheckOutline16 /> : null}
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <AdvancedParameters />
+                  )}
+                </>
+              )}
+            </div>,
+            document.body
+          )
+        : null}
       {dragging ? <DragMask /> : null}
     </div>
   )
 }
 
 /**
- * 每轮提问前可调整的模型参数。数值输入允许暂时留空或输入一半，
+ * 模型菜单里的高级参数：最大输出与温度。数值输入允许暂时留空或输入一半，
  * 只有合法值才写入设置；失焦后恢复为当前实际生效的值。
  */
-const ParameterPanel = () => {
+const AdvancedParameters = () => {
   const t = useTranslate()
   const model = useSettings((state) => state.model)
-  const reasoningEffort = useSettings((state) => state.reasoningEffort)
   const maxTokens = useSettings((state) => state.maxTokens)
   const temperature = useSettings((state) => state.temperature)
   const [maxTokensText, setMaxTokensText] = useState(maxTokens?.toString() ?? '')
@@ -401,8 +559,6 @@ const ParameterPanel = () => {
   }
 
   const reset = () => {
-    setModel('deepseek-flash')
-    setReasoningEffort('none')
     setMaxTokens(null)
     setTemperature(null)
     setMaxTokensText('')
@@ -412,42 +568,8 @@ const ParameterPanel = () => {
   }
 
   return (
-    <div className={styles.parameters} role="group" aria-label={t('parameters')}>
+    <div className={styles.advancedPanel}>
       <div className={styles.parameterGrid}>
-        <label className={styles.parameterField}>
-          <span className={styles.parameterLabel}>{t('modelLabel')}</span>
-          <select
-            className={styles.parameterControl}
-            value={model}
-            onChange={(event) => {
-              const next = event.target.value as ChatModel
-              setModel(next)
-              if (next === 'deepseek-v4-pro') {
-                // 该模型不支持服务端工具，切换时直接关闭智能搜索。
-                setSearch(false)
-              }
-            }}
-          >
-            {MODELS.map((item) => (
-              <option key={item} value={item}>
-                {item}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className={styles.parameterField}>
-          <span className={styles.parameterLabel}>{t('reasoningEffortLabel')}</span>
-          <select
-            className={styles.parameterControl}
-            value={reasoningEffort}
-            onChange={(event) => setReasoningEffort(event.target.value as ReasoningEffort)}
-          >
-            <option value="none">{t('reasoningEffortNone')}</option>
-            <option value="low">{t('reasoningEffortLow')}</option>
-            <option value="high">{t('reasoningEffortHigh')}</option>
-            <option value="max">{t('reasoningEffortMax')}</option>
-          </select>
-        </label>
         <label className={styles.parameterField}>
           <span className={styles.parameterLabelRow}>
             <span className={styles.parameterLabel}>{t('maxTokensLabel')}</span>

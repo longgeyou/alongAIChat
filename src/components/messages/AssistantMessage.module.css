@@ -108,101 +108,116 @@
   margin-left: auto;
 }
 
-/* 回答元信息：紧凑一行，点击展开时间、模型与 token 明细 */
-.meta {
+/* 回答底部指标：用量、费用、时间，与操作图标同排 */
+.metrics {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  margin: -2px 0 4px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 
-.metaButton {
+.metric {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  max-width: 100%;
-  padding: 2px 6px;
-  margin-left: -6px;
+  gap: 4px;
+  height: 28px;
+  padding: 0 4px;
   border: none;
-  border-radius: 6px;
-  background: none;
-  color: var(--dsw-alias-label-caption);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
   font: inherit;
   font-size: 12px;
   line-height: 18px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.usageTrigger {
+  display: contents;
+}
+
+button.metric {
   cursor: pointer;
-  transition: background-color var(--ds-transition-duration) var(--ds-ease-in-out);
 
   &:hover {
-    color: var(--dsw-alias-label-primary);
-    background-color: var(--dsw-alias-interactive-bg-hover);
-  }
-
-  > span,
-  > time {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    color: var(--dsw-alias-label-secondary);
   }
 }
 
-.metaSeparator {
+.metricIcon {
+  display: inline-flex;
   flex-shrink: 0;
-  opacity: 0.6;
-}
+  align-items: center;
+  justify-content: center;
 
-/* 移动端空间有限：模型名在展开面板中仍可查看，紧凑行优先保留 Token、费用和缓存率。 */
-@media not all and (min-width: 768px) {
-  .metaModel,
-  .metaModelSeparator {
-    display: none;
+  svg {
+    display: block;
+    width: 16px;
+    height: 16px;
   }
 }
 
-.metaPanel {
+.metricLabel {
+  flex-shrink: 0;
+}
+
+.metricValue {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.usagePopover {
+  position: fixed;
+  z-index: 2000;
+  box-sizing: border-box;
+  max-width: calc(100vw - 28px);
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+  background-color: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.08);
+}
+
+.usageCard {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  box-sizing: border-box;
-  max-width: 100%;
-  margin: 2px 0 8px;
-  padding: 10px 12px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 10px;
-  background-color: var(--dsw-alias-bg-base);
-  color: var(--dsw-alias-label-primary);
+  min-width: 240px;
+  padding: 12px 14px;
   font-size: 12px;
   line-height: 18px;
 }
 
-.metaRow {
+.usageCardHead {
   display: flex;
-  align-items: flex-start;
-  gap: 10px;
-
-  dt {
-    flex-shrink: 0;
-    width: 78px;
-    color: var(--dsw-alias-label-caption);
-  }
-
-  dd {
-    min-width: 0;
-    margin: 0;
-    overflow-wrap: anywhere;
-  }
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
 }
 
-.metaUsage {
+.usageCardRow {
   display: flex;
-  flex-wrap: wrap;
-  gap: 2px 12px;
-}
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
 
-.metaSub {
-  flex-basis: 100%;
-  color: var(--dsw-alias-label-caption);
+  > span:first-child {
+    color: var(--dsw-alias-label-tertiary);
+  }
+
+  > span:last-child {
+    text-align: right;
+    color: var(--dsw-alias-label-secondary);
+    font-variant-numeric: tabular-nums;
+  }
 }
 
 .summary {

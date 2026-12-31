@@ -48,8 +48,10 @@ type Settings = {
   temperature: number | null
   search: boolean
   siderCollapsed: boolean
+  siderWidth: number
   outlineEnabled: boolean
   outlineDefaultCollapsed: boolean
+  outlineWidth: number
   sessionInfoVisible: boolean
   groupCollapseMode: GroupCollapseMode
   collapsedGroupIds: string[]
@@ -72,8 +74,10 @@ const KEYS = {
   legacyThinking: 'chat-demo:thinking',
   search: 'chat-demo:search',
   siderCollapsed: 'chat-demo:sider-collapsed',
+  siderWidth: 'chat-demo:sider-width',
   outlineEnabled: 'chat-demo:outline-enabled',
   outlineDefaultCollapsed: 'chat-demo:outline-default-collapsed',
+  outlineWidth: 'chat-demo:outline-width',
   sessionInfoVisible: 'chat-demo:session-info-visible',
   groupCollapseMode: 'chat-demo:group-collapse-mode',
   collapsedGroupIds: 'chat-demo:collapsed-group-ids',
@@ -153,6 +157,28 @@ const initialReasoningEffort = (): ReasoningEffort => {
 }
 
 export const MAX_TOKENS_LIMIT = 393216
+export const OUTLINE_WIDTH_DEFAULT = 212
+export const OUTLINE_WIDTH_MIN = 180
+export const OUTLINE_WIDTH_MAX = 480
+export const SIDER_WIDTH_DEFAULT = 261
+export const SIDER_WIDTH_MIN = 220
+export const SIDER_WIDTH_MAX = 480
+
+const initialOutlineWidth = (): number => {
+  const value = Number(read(KEYS.outlineWidth))
+  if (!Number.isFinite(value)) {
+    return OUTLINE_WIDTH_DEFAULT
+  }
+  return Math.min(OUTLINE_WIDTH_MAX, Math.max(OUTLINE_WIDTH_MIN, Math.round(value)))
+}
+
+const initialSiderWidth = (): number => {
+  const value = Number(read(KEYS.siderWidth))
+  if (!Number.isFinite(value)) {
+    return SIDER_WIDTH_DEFAULT
+  }
+  return Math.min(SIDER_WIDTH_MAX, Math.max(SIDER_WIDTH_MIN, Math.round(value)))
+}
 
 const readInteger = (key: string, min: number, max: number): number | null => {
   const raw = read(key)
@@ -210,8 +236,10 @@ export const useSettings = create<Settings>(() => ({
   temperature: readTemperature(),
   search: read(KEYS.search) === 'true',
   siderCollapsed: read(KEYS.siderCollapsed) === 'true',
+  siderWidth: initialSiderWidth(),
   outlineEnabled: read(KEYS.outlineEnabled) !== 'false',
   outlineDefaultCollapsed: read(KEYS.outlineDefaultCollapsed) === 'true',
+  outlineWidth: initialOutlineWidth(),
   sessionInfoVisible: read(KEYS.sessionInfoVisible) !== 'false',
   groupCollapseMode: initialGroupCollapseMode(),
   collapsedGroupIds: initialCollapsedGroupIds(),
@@ -286,6 +314,27 @@ export const setSearch = (search: boolean) => {
 export const setSiderCollapsed = (siderCollapsed: boolean) => {
   write(KEYS.siderCollapsed, String(siderCollapsed))
   useSettings.setState({ siderCollapsed })
+}
+
+export const setOutlineWidth = (outlineWidth: number) => {
+  const next = Math.min(
+    OUTLINE_WIDTH_MAX,
+    Math.max(
+      OUTLINE_WIDTH_MIN,
+      Math.round(Number.isFinite(outlineWidth) ? outlineWidth : OUTLINE_WIDTH_DEFAULT)
+    )
+  )
+  write(KEYS.outlineWidth, String(next))
+  useSettings.setState({ outlineWidth: next })
+}
+
+export const setSiderWidth = (siderWidth: number) => {
+  const next = Math.min(
+    SIDER_WIDTH_MAX,
+    Math.max(SIDER_WIDTH_MIN, Math.round(Number.isFinite(siderWidth) ? siderWidth : SIDER_WIDTH_DEFAULT))
+  )
+  write(KEYS.siderWidth, String(next))
+  useSettings.setState({ siderWidth: next })
 }
 
 export const setOutlineEnabled = (outlineEnabled: boolean) => {

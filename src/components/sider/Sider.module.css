@@ -1,9 +1,27 @@
 .sider {
+  position: relative;
+  flex-shrink: 0;
+  width: 261px;
+  height: 100%;
+  overflow: hidden;
+  transition: width 0.22s cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
+.siderResizing,
+.resizing {
+  transition: none;
+}
+
+.siderCollapsed {
+  width: 0;
+  pointer-events: none;
+}
+
+.siderInner {
   display: flex;
   flex-direction: column;
-  flex-shrink: 0;
   box-sizing: border-box;
-  width: 261px;
+  width: 100%;
   height: 100%;
   padding: 6px 12px 0;
   border-right: 1px solid var(--dsw-alias-border-l1);
@@ -152,9 +170,29 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  height: 32px;
+  height: 34px;
   padding: 0 0 0 4px;
   user-select: none;
+}
+
+.areaHeaderSearching {
+  padding-left: 0;
+}
+
+.searchOverlay {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  height: 100%;
+}
+
+.areaLeft {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  height: 100%;
 }
 
 .areaTitle {
@@ -163,6 +201,38 @@
   font-size: 12px;
   line-height: 18px;
   font-weight: 500;
+  animation: titleFadeIn 0.18s ease;
+}
+
+@keyframes titleFadeIn {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+.selectBar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 100%;
+  margin-left: -2px;
+  animation: selectReveal 0.2s ease;
+}
+
+@keyframes selectReveal {
+  from {
+    opacity: 0;
+    transform: translateX(-8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
 }
 
 .areaActions {
@@ -179,20 +249,34 @@
 
 .searchBox {
   display: flex;
-  flex-shrink: 0;
+  flex: 1;
   align-items: center;
   gap: 6px;
   box-sizing: border-box;
-  height: 34px;
-  margin: 4px 2px 6px;
-  padding: 0 8px;
+  width: 100%;
+  height: 30px;
+  min-width: 0;
+  padding: 0 6px 0 8px;
   border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 10px;
+  border-radius: 9px;
   background-color: var(--dsw-alias-bg-base);
+  animation: searchReveal 0.24s ease;
   transition: border-color var(--ds-transition-duration) var(--ds-ease-in-out);
 
   &:focus-within {
     border-color: var(--dsw-alias-brand-primary);
+  }
+}
+
+@keyframes searchReveal {
+  from {
+    clip-path: inset(0 50% 0 50%);
+    opacity: 0.4;
+  }
+
+  to {
+    clip-path: inset(0 0 0 0);
+    opacity: 1;
   }
 }
 
@@ -276,6 +360,14 @@
 
   &:hover {
     background-color: var(--dsw-specific-sidebar-nav-item-hover);
+  }
+
+  &.groupSelected {
+    background-color: var(--dsw-alias-interactive-bg-active);
+  }
+
+  &.groupPartial {
+    background-color: var(--dsw-alias-interactive-bg-hover);
   }
 
   &:hover .groupFolder,
@@ -394,6 +486,38 @@
   user-select: none;
 }
 
+.resizeHandle {
+  position: absolute;
+  top: 0;
+  right: -4px;
+  z-index: 40;
+  width: 8px;
+  height: 100%;
+  cursor: col-resize;
+  touch-action: none;
+
+  &::after {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 3px;
+    width: 2px;
+    background-color: var(--dsw-alias-brand-primary);
+    opacity: 0;
+    transition: opacity 0.15s ease;
+    content: '';
+  }
+
+  &:hover::after,
+  &:active::after {
+    opacity: 0.45;
+  }
+}
+
+.resizing .resizeHandle::after {
+  opacity: 0.7;
+}
+
 .bottom {
   display: flex;
   flex-shrink: 0;
@@ -507,6 +631,19 @@
   align-items: center;
   gap: 16px;
   margin: 12px 0 0 16px;
+  animation: collapsedIn 0.2s ease 0.08s both;
+}
+
+@keyframes collapsedIn {
+  from {
+    opacity: 0;
+    transform: translateX(-8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
 }
 
 .collapsedGroup {
@@ -578,5 +715,23 @@
 @media (hover: none) {
   .groupActions {
     visibility: visible;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sider,
+  .collapsed {
+    animation: none;
+    transition: none;
+  }
+
+  .areaTitle,
+  .selectBar,
+  .searchBox {
+    animation: none;
+  }
+
+  .resizeHandle::after {
+    transition: none;
   }
 }

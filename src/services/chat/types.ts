@@ -78,6 +78,8 @@ export type AssistantMessage = MessageBranch & {
   id: string
   role: 'assistant'
   createdAt: number
+  /** 本轮回复完成或停止的时间；历史数据可能缺省 */
+  finishedAt?: number
   /** 请求时选择的模型；未记录时为 null，续写使用当前默认模型。 */
   model: ChatModel | null
   /** 服务端 message_start 返回的实际模型；旧记录缺省时回退到请求模型。 */

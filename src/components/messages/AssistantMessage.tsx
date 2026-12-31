@@ -1,12 +1,13 @@
 import { useTranslate } from '../../i18n/index.js'
 import clsx from 'clsx'
 import { memo, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   IconBranchOutline16,
-  IconChevronDownOutline14,
-  IconChevronRightOutline14,
-  IconInfoOutline16,
+  IconClockOutline16,
+  IconCoinOutline16,
   IconRefreshOutline16,
+  IconUsageOutline16,
   IconWarningOutline16,
 } from '../base/icons.js'
 import { useSettings } from '../../services/settings.js'
@@ -25,6 +26,7 @@ import { stopReadAloud } from '../../services/speech/readAloud.js'
 import type { AssistantMessage as AssistantMessageType } from '../../services/chat/types.js'
 import { openSettings } from '../settings/settingsDialogState.js'
 import { IconButton } from '../base/IconButton.js'
+import { useAnchoredPosition, useDismiss } from '../base/anchored.js'
 import { Button } from '../base/Button.js'
 import { Markdown } from '../markdown/Markdown.js'
 import { SiteThumbnails } from '../search/SiteLogo.js'
@@ -182,6 +184,7 @@ export const AssistantMessage = memo(function AssistantMessage({
                 branchSession(sessionId, message.id)
               }}
             />
+            <ResponseMetrics message={message} />
           </div>
           {isLast && canContinueReply(message) ? (
             <Button
@@ -199,19 +202,17 @@ export const AssistantMessage = memo(function AssistantMessage({
           ) : null}
         </div>
       )}
-      {streaming ? null : <ResponseMeta message={message} />}
     </div>
   )
 })
 
-/** 回答下方的元信息：创建时间、实际模型和 token 用量，点击展开完整明细。 */
-const ResponseMeta = ({ message }: { message: AssistantMessageType }) => {
+/** 回答底部的用量、费用与时间指标，用量悬停可查看本轮明细。 */
+const ResponseMetrics = ({ message }: { message: AssistantMessageType }) => {
   const t = useTranslate()
   const locale = useSettings((state) => state.locale)
   const prices = useBilling((state) => state.prices)
   const periodMode = useBilling((state) => state.periodMode)
   const schedule = useBilling((state) => state.schedule)
-  const [open, setOpen] = useState(false)
   const model = message.responseModel ?? message.model ?? t('metaUnknownModel')
   const usage = message.usage
   const cost = costForMessage(message, { prices, periodMode, schedule })
@@ -223,125 +224,99 @@ const ResponseMeta = ({ message }: { message: AssistantMessageType }) => {
   const total = input + cached + output
   const hitRate = cacheHitRate(usage)
   const createdAt = new Date(message.createdAt)
-  const clock = new Intl.DateTimeFormat(locale, {
+  const timeText = new Intl.DateTimeFormat(locale, {
+    month: 'short',
+    day: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
   }).format(createdAt)
-  const fullTime = new Intl.DateTimeFormat(locale, {
-    dateStyle: 'medium',
-    timeStyle: 'medium',
-  }).format(createdAt)
+  const exactTotal = new Intl.NumberFormat(locale).format(total)
+  const [usageOpen, setUsageOpen] = useState(false)
+  const { anchorRef, floatingRef, position } = useAnchoredPosition<HTMLSpanElement, HTMLDivElement>(
+    usageOpen,
+    { side: 'top', align: 'center', offset: 8, measureFirstChild: true }
+  )
+  useDismiss(usageOpen, [anchorRef, floatingRef], () => setUsageOpen(false))
   return (
-    <div className={styles.meta}>
-      <button
-        type="button"
-        className={styles.metaButton}
-        aria-label={t('responseInfo')}
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-      >
-        <IconInfoOutline16 />
-        <time dateTime={createdAt.toISOString()}>{clock}</time>
-        <span className={clsx(styles.metaSeparator, styles.metaModelSeparator)}>·</span>
-        <span className={styles.metaModel}>{model}</span>
-        {usage ? (
-          <>
-            <span className={styles.metaSeparator}>·</span>
-            <span>{t('metaTokens', { count: formatTokens(total, locale) })}</span>
-          </>
-        ) : null}
-        {costText ? (
-          <>
-            <span className={styles.metaSeparator}>·</span>
-            <span>{costText}</span>
-          </>
-        ) : null}
-        {hitRate !== null ? (
-          <>
-            <span className={styles.metaSeparator}>·</span>
-            <span>{t('metaCacheHitRateShort', { rate: formatPercent(hitRate, locale) })}</span>
-          </>
-        ) : null}
-        {open ? <IconChevronDownOutline14 /> : <IconChevronRightOutline14 />}
-      </button>
-      {open ? (
-        <dl className={styles.metaPanel}>
-          <div className={styles.metaRow}>
-            <dt>{t('metaCreatedAt')}</dt>
-            <dd>{fullTime}</dd>
-          </div>
-          <div className={styles.metaRow}>
-            <dt>{t('metaModel')}</dt>
-            <dd>{model}</dd>
-          </div>
-          {usage ? (
-            <div className={styles.metaRow}>
-              <dt>{t('metaCacheHitRate')}</dt>
-              <dd>{formatPercent(hitRate, locale)}</dd>
-            </div>
-          ) : null}
-          {cost ? (
-            <>
-              <div className={styles.metaRow}>
-                <dt>{t('metaBillingPeriod')}</dt>
-                <dd>
-                  {t(cost.period === 'peak' ? 'billingPeriodPeak' : 'billingPeriodOffpeak')}
-                </dd>
-              </div>
-              <div className={styles.metaRow}>
-                <dt>{t('metaCost')}</dt>
-                <dd>{costText}</dd>
-              </div>
-              <div className={styles.metaRow}>
-                <dt>{t('metaCostBreakdown')}</dt>
-                <dd className={styles.metaUsage}>
-                  <span>
-                    {t('metaCostCacheHit')} {formatTokens(cost.hitTokens, locale)} ·{' '}
-                    {formatCost(cost.hitCost, locale)}
-                  </span>
-                  <span>
-                    {t('metaCostCacheMiss')} {formatTokens(cost.missTokens, locale)} ·{' '}
-                    {formatCost(cost.missCost, locale)}
-                  </span>
-                  <span>
-                    {t('metaCostOutput')} {formatTokens(cost.outputTokens, locale)} ·{' '}
-                    {formatCost(cost.outputCost, locale)}
-                  </span>
-                </dd>
-              </div>
-            </>
-          ) : usage ? (
-            <div className={styles.metaRow}>
-              <dt>{t('metaCost')}</dt>
-              <dd>{t('metaCostUnavailable')}</dd>
-            </div>
-          ) : null}
-          <div className={styles.metaRow}>
-            <dt>{t('metaUsage')}</dt>
-            {usage ? (
-              <dd className={styles.metaUsage}>
-                <span>
-                  {t('metaInput')} {formatTokens(input, locale)}
-                </span>
-                {cached > 0 ? (
-                  <span className={styles.metaSub}>
-                    {t('metaCacheRead')} {formatTokens(usage.cache_read_input_tokens, locale)} ·{' '}
-                    {t('metaCacheWrite')} {formatTokens(usage.cache_creation_input_tokens, locale)}
-                  </span>
+    <div className={styles.metrics}>
+      <span ref={anchorRef} className={styles.usageTrigger}>
+        <button
+          type="button"
+          className={styles.metric}
+          aria-label={t('responseInfo')}
+          aria-expanded={usageOpen}
+          onClick={() => setUsageOpen((open) => !open)}
+        >
+          <span className={styles.metricIcon}>
+            <IconUsageOutline16 />
+          </span>
+          <span className={styles.metricLabel}>{t('metricUsageLabel')}</span>
+          <span className={styles.metricValue}>
+            {usage ? t('metaTokens', { count: formatTokens(total, locale) }) : '—'}
+          </span>
+        </button>
+      </span>
+      <span className={styles.metric}>
+        <span className={styles.metricIcon}>
+          <IconCoinOutline16 />
+        </span>
+        <span className={styles.metricValue}>{costText ?? '—'}</span>
+      </span>
+      <span className={styles.metric}>
+        <span className={styles.metricIcon}>
+          <IconClockOutline16 />
+        </span>
+        <time className={styles.metricValue} dateTime={createdAt.toISOString()}>
+          {timeText}
+        </time>
+      </span>
+      {usageOpen
+        ? createPortal(
+            <div
+              ref={floatingRef}
+              className={styles.usagePopover}
+              style={position ?? { top: 0, left: 0, visibility: 'hidden' }}
+              role="dialog"
+              aria-label={t('responseInfo')}
+            >
+              <div className={styles.usageCard}>
+                <div className={styles.usageCardHead}>
+                  <span>{t('usageTitle')}</span>
+                  <span>{usage ? t('usageTok', { count: exactTotal }) : '—'}</span>
+                </div>
+                <div className={styles.usageCardRow}>
+                  <span>{t('usageProviderModel')}</span>
+                  <span>{model}</span>
+                </div>
+                {usage ? (
+                  <>
+                    <div className={styles.usageCardRow}>
+                      <span>{t('metaCacheHitRate')}</span>
+                      <span>{hitRate !== null ? formatPercent(hitRate, locale) : '—'}</span>
+                    </div>
+                    <div className={styles.usageCardRow}>
+                      <span>{t('usageUncachedInput')}</span>
+                      <span>{formatTokens(input, locale)}</span>
+                    </div>
+                    <div className={styles.usageCardRow}>
+                      <span>{t('metaCacheRead')}</span>
+                      <span>{formatTokens(usage.cache_read_input_tokens, locale)}</span>
+                    </div>
+                    <div className={styles.usageCardRow}>
+                      <span>{t('metaCacheWrite')}</span>
+                      <span>{formatTokens(usage.cache_creation_input_tokens, locale)}</span>
+                    </div>
+                    <div className={styles.usageCardRow}>
+                      <span>{t('metaOutput')}</span>
+                      <span>{formatTokens(output, locale)}</span>
+                    </div>
+                  </>
                 ) : null}
-                <span>
-                  {t('metaOutput')} {formatTokens(output, locale)}
-                </span>
-                <span>
-                  {t('metaTotal')} {formatTokens(total, locale)}
-                </span>
-              </dd>
-            ) : (
-              <dd>{t('metaUsageUnavailable')}</dd>
-            )}
-          </div>
-        </dl>
-      ) : null}
+              </div>
+            </div>,
+            document.body
+          )
+        : null}
     </div>
   )
 }

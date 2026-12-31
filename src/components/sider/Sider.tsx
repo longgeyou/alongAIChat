@@ -1,7 +1,16 @@
 import clsx from 'clsx'
-import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react'
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from 'react'
 import { useTranslate } from '../../i18n/index.js'
 import {
+  IconArchiveOutline16,
   IconChevronDownOutline14,
   IconChevronRightOutline14,
   IconClockOutline16,
@@ -12,6 +21,7 @@ import {
   IconFolderOpenOutline16,
   IconFolderOutline16,
   IconFolderPlusOutline16,
+  IconDownloadOutline16,
   IconGridOutline16,
   IconListOutline16,
   IconPanelLeftOutline16,
@@ -27,11 +37,19 @@ import {
 } from '../base/icons.js'
 import { BrandMark } from '../base/BrandMark.js'
 import { brandColorValue } from '../../app/brand.js'
-import { setGroupCollapsed, setSiderCollapsed, useSettings } from '../../services/settings.js'
+import {
+  SIDER_WIDTH_MAX,
+  SIDER_WIDTH_MIN,
+  setGroupCollapsed,
+  setSiderCollapsed,
+  setSiderWidth,
+  useSettings,
+} from '../../services/settings.js'
 import {
   moveSessionToGroup,
   newChat,
   removeSession,
+  setSessionArchived,
   useChatStore,
 } from '../../services/chat/store.js'
 import {
@@ -55,8 +73,10 @@ import { Menu, type MenuOption } from '../base/Menu.js'
 import { Modal } from '../base/Modal.js'
 import { showToast } from '../base/toastState.js'
 import { openSettings } from '../settings/settingsDialogState.js'
+import { exportSelectedHistoryText } from '../../services/chat/backup.js'
 import { closeMobileSider, useMobileSider } from './mobileSiderState.js'
 import { SessionItem } from './SessionItem.js'
+import { SidebarCheckbox } from './SidebarCheckbox.js'
 import styles from './Sider.module.css'
 
 type GroupEditor = {
@@ -75,6 +95,13 @@ type DragItem = {
 type DropTarget =
   | { targetKey: string; position: 'before' | 'after' | 'inside' }
   | { rootEnd: true }
+
+type MultiDeletePlan = {
+  sessionIds: string[]
+  groupIds: string[]
+}
+
+type GroupSelectionState = 'all' | 'none' | 'partial'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -121,11 +148,22 @@ const formatRelativeTime = (value: number, now: number, locale: string) => {
   return `${Math.floor(diff / YEAR)}y`
 }
 
+/** 触发浏览器下载；延迟释放 URL，避免部分浏览器取消下载。 */
+const downloadBlob = (name: string, blob: Blob) => {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = name
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 10_000)
+}
+
 /** 展开的侧边栏：标题、新对话、功能占位、按可嵌套分组组织的会话区，以及底部设置；移动端放在抽屉里 */
-export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
+export const Sider = ({ mobile = false, collapsed = false }: { mobile?: boolean; collapsed?: boolean }) => {
   const t = useTranslate()
   const sessions = useChatStore((state) => state.sessions)
   const activeId = useChatStore((state) => state.activeId)
+  const newChatGroupId = useChatStore((state) => state.newChatGroupId)
   const chatGroups = useSessionGroups((state) => state.groups)
   const createGroup = useSessionGroups((state) => state.createGroup)
   const renameGroup = useSessionGroups((state) => state.renameGroup)
@@ -147,10 +185,23 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
   const [groupEditor, setGroupEditor] = useState<GroupEditor | null>(null)
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
+  const [selectMode, setSelectMode] = useState(false)
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set())
+  /** 显式点击分组复选框后标记为“全部有”的分组；子项逐个勾满不会自动加入。 */
+  const [groupAllKeys, setGroupAllKeys] = useState<Set<string>>(() => new Set())
+  const [multiDeletePlan, setMultiDeletePlan] = useState<MultiDeletePlan | null>(null)
+  const [multiDeletePending, setMultiDeletePending] = useState(false)
+  const [pendingNewChat, setPendingNewChat] = useState<{
+    groupId: string
+    createdAt: number
+  } | null>(null)
+  const [exportingSelected, setExportingSelected] = useState(false)
   const [drag, setDrag] = useState<DragItem | null>(null)
   const [drop, setDrop] = useState<DropTarget | null>(null)
+  const [resizingWidth, setResizingWidth] = useState<number | null>(null)
   const dragRef = useRef<DragItem | null>(null)
   const dropRef = useRef<DropTarget | null>(null)
+  const searchInputRef = useRef<HTMLInputElement>(null)
   const groupCollapseMode = useSettings((state) => state.groupCollapseMode)
   const rememberedCollapsed = useSettings((state) => state.collapsedGroupIds)
   const sessionInfoVisible = useSettings((state) => state.sessionInfoVisible)
@@ -158,6 +209,7 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
   const brandIcon = useSettings((state) => state.brandIcon)
   const brandText = useSettings((state) => state.brandText)
   const brandColor = useSettings((state) => state.brandColor)
+  const siderWidth = useSettings((state) => state.siderWidth)
   const brandTitle = brandText.trim() || t('appName')
   const [collapsedOverrides, setCollapsedOverrides] = useState<Record<string, boolean>>({})
 
@@ -165,6 +217,45 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
   useEffect(() => {
     setCollapsedOverrides({})
   }, [groupCollapseMode])
+
+  useEffect(() => {
+    if (!searchOpen) {
+      return
+    }
+    const frame = requestAnimationFrame(() => searchInputRef.current?.focus())
+    return () => cancelAnimationFrame(frame)
+  }, [searchOpen])
+
+  const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (mobile) {
+      return
+    }
+    event.preventDefault()
+    const startX = event.clientX
+    const startWidth = resizingWidth ?? siderWidth
+    let latest = startWidth
+    const onMove = (moveEvent: PointerEvent) => {
+      latest = Math.min(
+        SIDER_WIDTH_MAX,
+        Math.max(SIDER_WIDTH_MIN, Math.round(startWidth + moveEvent.clientX - startX))
+      )
+      setResizingWidth(latest)
+    }
+    const finish = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', finish)
+      window.removeEventListener('pointercancel', finish)
+      document.body.style.removeProperty('cursor')
+      document.body.style.removeProperty('user-select')
+      setResizingWidth(null)
+      setSiderWidth(latest)
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', finish)
+    window.addEventListener('pointercancel', finish)
+    document.body.style.cursor = 'col-resize'
+    document.body.style.userSelect = 'none'
+  }
 
   useEffect(() => {
     const refresh = () => setNow(Date.now())
@@ -241,6 +332,32 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
     return map
   }, [groupMap, sessions])
 
+  useEffect(() => {
+    setSelectedKeys((current) => {
+      const next = new Set(
+        [...current].filter((key) => key.startsWith('s:') && sessionMap.has(key.slice(2)))
+      )
+      return next.size === current.size ? current : next
+    })
+    setGroupAllKeys((current) => {
+      const next = new Set([...current].filter((id) => groupMap.has(id)))
+      return next.size === current.size ? current : next
+    })
+  }, [groupMap, sessionMap])
+
+  // 没有对话轮次的“新增会话”占位只保留一个：发送消息、切换会话或分组消失时清除。
+  useEffect(() => {
+    if (!pendingNewChat) {
+      return
+    }
+    if (
+      newChatGroupId !== pendingNewChat.groupId ||
+      !groupMap.has(pendingNewChat.groupId)
+    ) {
+      setPendingNewChat(null)
+    }
+  }, [groupMap, newChatGroupId, pendingNewChat])
+
   const normalizedSearch = searchQuery.trim().toLowerCase()
   const isSearching = normalizedSearch.length > 0
 
@@ -263,6 +380,236 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [sessions, filter, isSearching, normalizedSearch, t]
   )
+
+  /** 每个分组当前可见（符合筛选与搜索）的后代会话键，用于三态勾选与删除判断。 */
+  const groupSessionKeys = useMemo(() => {
+    const map = new Map<string, string[]>()
+    const collect = (groupId: string): string[] => {
+      const cached = map.get(groupId)
+      if (cached) {
+        return cached
+      }
+      const keys: string[] = []
+      for (const session of sessionsByGroup.get(groupId) ?? []) {
+        if (sessionMatches(session)) {
+          keys.push(sessionItemKey(session.id))
+        }
+      }
+      for (const child of childGroups.get(groupId) ?? []) {
+        keys.push(...collect(child.id))
+      }
+      map.set(groupId, keys)
+      return keys
+    }
+    for (const group of chatGroups) {
+      collect(group.id)
+    }
+    return map
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionsByGroup, childGroups, chatGroups, sessions, filter, isSearching, normalizedSearch, t])
+
+  // 分组不再全部选中时，自动撤销其“全部有”标记，之后即使子项再被逐个勾满也保持“部分有”。
+  useEffect(() => {
+    setGroupAllKeys((current) => {
+      if (current.size === 0) {
+        return current
+      }
+      const next = new Set(current)
+      let changed = false
+      for (const id of current) {
+        const keys = groupSessionKeys.get(id) ?? []
+        let count = 0
+        for (const key of keys) {
+          if (selectedKeys.has(key)) {
+            count += 1
+          }
+        }
+        if (keys.length === 0 || count < keys.length) {
+          next.delete(id)
+          changed = true
+        }
+      }
+      return changed ? next : current
+    })
+  }, [groupSessionKeys, selectedKeys])
+
+  const selectableSessionKeys = useMemo(
+    () => matchingSessions.map((session) => sessionItemKey(session.id)),
+    [matchingSessions]
+  )
+  const selectedVisibleKeys = selectableSessionKeys.filter((key) => selectedKeys.has(key))
+  const allSelected =
+    selectableSessionKeys.length > 0 && selectedVisibleKeys.length === selectableSessionKeys.length
+  const someSelected = selectedVisibleKeys.length > 0 && !allSelected
+
+  const getGroupSelectionState = (groupId: string): GroupSelectionState => {
+    const keys = groupSessionKeys.get(groupId) ?? []
+    let count = 0
+    for (const key of keys) {
+      if (selectedKeys.has(key)) {
+        count += 1
+      }
+    }
+    if (keys.length > 0 && count === keys.length && groupAllKeys.has(groupId)) {
+      return 'all'
+    }
+    return count > 0 ? 'partial' : 'none'
+  }
+
+  const collectSubtreeGroupIds = (groupId: string): string[] => {
+    const ids: string[] = []
+    const seen = new Set<string>()
+    const walk = (id: string) => {
+      if (seen.has(id)) {
+        return
+      }
+      seen.add(id)
+      ids.push(id)
+      for (const child of childGroups.get(id) ?? []) {
+        walk(child.id)
+      }
+    }
+    walk(groupId)
+    return ids
+  }
+
+  const clearAncestorGroupAllFlags = (sessionKey: string) => {
+    const session = sessionMap.get(sessionKey.slice(2))
+    let parent = session?.groupId && groupMap.has(session.groupId) ? session.groupId : null
+    const ancestors: string[] = []
+    const seen = new Set<string>()
+    while (parent && !seen.has(parent)) {
+      seen.add(parent)
+      ancestors.push(parent)
+      parent = groupMap.get(parent)?.parentId ?? null
+    }
+    if (ancestors.length === 0) {
+      return
+    }
+    setGroupAllKeys((current) => {
+      if (!ancestors.some((id) => current.has(id))) {
+        return current
+      }
+      const next = new Set(current)
+      for (const id of ancestors) {
+        next.delete(id)
+      }
+      return next
+    })
+  }
+
+  /** 单个会话勾选只影响会话本身，不会把分组自动变成“全部有”。 */
+  const toggleSelected = (key: string) => {
+    clearAncestorGroupAllFlags(key)
+    setSelectedKeys((current) => {
+      const next = new Set(current)
+      if (next.has(key)) {
+        next.delete(key)
+      } else {
+        next.add(key)
+      }
+      return next
+    })
+  }
+
+  const toggleGroupSelection = (groupId: string) => {
+    const keys = groupSessionKeys.get(groupId) ?? []
+    if (keys.length === 0) {
+      return
+    }
+    const selecting = getGroupSelectionState(groupId) !== 'all'
+    const subtreeIds = collectSubtreeGroupIds(groupId)
+    setSelectedKeys((current) => {
+      const next = new Set(current)
+      for (const key of keys) {
+        if (selecting) {
+          next.add(key)
+        } else {
+          next.delete(key)
+        }
+      }
+      return next
+    })
+    setGroupAllKeys((current) => {
+      const next = new Set(current)
+      for (const id of subtreeIds) {
+        if (selecting) {
+          next.add(id)
+        } else {
+          next.delete(id)
+        }
+      }
+      return next
+    })
+  }
+
+  const toggleSelectAll = () => {
+    const selecting = !allSelected
+    setSelectedKeys((current) => {
+      const next = new Set(current)
+      for (const key of selectableSessionKeys) {
+        if (selecting) {
+          next.add(key)
+        } else {
+          next.delete(key)
+        }
+      }
+      return next
+    })
+    setGroupAllKeys(
+      selecting
+        ? new Set(
+            chatGroups
+              .filter((group) => (groupSessionKeys.get(group.id) ?? []).length > 0)
+              .map((group) => group.id)
+          )
+        : new Set()
+    )
+  }
+
+  const archiveSelectedSessions = () => {
+    for (const key of selectedVisibleKeys) {
+      setSessionArchived(key.slice(2), true)
+    }
+    setSelectedKeys(new Set())
+    setGroupAllKeys(new Set())
+  }
+
+  const exportSelectedSessions = async () => {
+    const ids = selectedVisibleKeys.map((key) => key.slice(2))
+    if (ids.length === 0 || exportingSelected) {
+      return
+    }
+    setExportingSelected(true)
+    try {
+      const { name, blob } = await exportSelectedHistoryText(ids)
+      downloadBlob(name, blob)
+    } catch (error) {
+      showToast({
+        key: 'historyExportFailed',
+        params: { message: error instanceof Error ? error.message : String(error) },
+        type: 'error',
+      })
+    } finally {
+      setExportingSelected(false)
+    }
+  }
+
+  const buildMultiDeletePlan = (): MultiDeletePlan => {
+    const groupIds = new Set<string>()
+    for (const group of chatGroups) {
+      // 只有分组本身处于“全部有”状态才删除分组；逐个勾满子项只会是“部分有”。
+      if (getGroupSelectionState(group.id) === 'all') {
+        for (const id of collectSubtreeGroupIds(group.id)) {
+          groupIds.add(id)
+        }
+      }
+    }
+    return {
+      sessionIds: selectedVisibleKeys.map((key) => key.slice(2)),
+      groupIds: [...groupIds],
+    }
+  }
 
   const groupHasVisibleSession = (groupId: string, visited = new Set<string>()): boolean => {
     if (visited.has(groupId)) {
@@ -565,6 +912,34 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
     return list
   }, [chatGroups, childGroups])
 
+  const multiSelectOptions: MenuOption[] = [
+    {
+      key: 'delete',
+      label: t('delete'),
+      icon: <IconTrashOutline16 />,
+      danger: true,
+      onSelect: () => {
+        const plan = buildMultiDeletePlan()
+        if (plan.sessionIds.length > 0 || plan.groupIds.length > 0) {
+          setMultiDeletePlan(plan)
+        }
+      },
+    },
+    {
+      key: 'archiveAll',
+      label: t('multiSelectArchiveAll'),
+      icon: <IconArchiveOutline16 />,
+      onSelect: archiveSelectedSessions,
+    },
+    {
+      key: 'export',
+      label: t('multiSelectExport'),
+      icon: <IconDownloadOutline16 />,
+      disabled: exportingSelected,
+      onSelect: () => void exportSelectedSessions(),
+    },
+  ]
+
   const viewOptions: MenuOption[] = [
     { key: 'heading-group', heading: true, label: t('viewGrouping') },
     {
@@ -634,9 +1009,12 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
         depth={depth}
         showTime={sessionInfoVisible}
         timeLabel={formatRelativeTime(session.updatedAt, now, locale)}
+        selectable={selectMode}
+        selected={selectMode && selectedKeys.has(key)}
+        onToggleSelect={() => toggleSelected(key)}
         dragging={drag?.key === key}
         dropPosition={dropPosition}
-        draggable={viewMode === 'tree'}
+        draggable={viewMode === 'tree' && !selectMode}
         onDelete={() => setDeleting(session)}
         onMove={() => setMoving(session)}
         onDragStart={rowDragStart('session', session.id, key)}
@@ -653,6 +1031,8 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
     const collapsed = !isSearching && filter !== 'archivedOnly' && isGroupCollapsed(group.id)
     const dropPosition =
       drop && 'targetKey' in drop && drop.targetKey === key ? drop.position : null
+    const groupSelection =
+      selectMode ? getGroupSelectionState(group.id) : ('none' as GroupSelectionState)
     const canAddSubGroup = depth < MAX_GROUP_DEPTH
     const groupMenuOptions: MenuOption[] = [
       ...(canAddSubGroup
@@ -686,6 +1066,8 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
         <div
           className={clsx(
             styles.groupRow,
+            groupSelection === 'all' && styles.groupSelected,
+            groupSelection === 'partial' && styles.groupPartial,
             drag?.key === key && styles.dragging,
             dropPosition === 'before' && styles.dropBefore,
             dropPosition === 'after' && styles.dropAfter,
@@ -694,14 +1076,34 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
           style={{ paddingLeft: `${6 + (depth - 1) * 14}px` }}
           role="treeitem"
           aria-expanded={!collapsed}
-          draggable={viewMode === 'tree'}
+          draggable={viewMode === 'tree' && !selectMode}
           onDragStart={rowDragStart('group', group.id, key)}
           onDragOver={rowDragOver(key, true)}
           onDrop={rowDrop}
           onDragEnd={clearDrag}
-          onClick={() => toggleGroup(group.id)}
+          onClick={() => {
+            if (selectMode) {
+              toggleGroupSelection(group.id)
+              return
+            }
+            toggleGroup(group.id)
+          }}
         >
-          <span className={clsx(styles.groupIcon, collapsed ? styles.groupIconCollapsed : undefined)}>
+          {selectMode ? (
+            <SidebarCheckbox
+              checked={groupSelection === 'all'}
+              indeterminate={groupSelection === 'partial'}
+              label={group.name}
+              onChange={() => toggleGroupSelection(group.id)}
+            />
+          ) : null}
+          <span
+            className={clsx(styles.groupIcon, collapsed ? styles.groupIconCollapsed : undefined)}
+            onClick={(event) => {
+              event.stopPropagation()
+              toggleGroup(group.id)
+            }}
+          >
             <span className={styles.groupFolder}>
               {collapsed ? <IconFolderOutline16 /> : <IconFolderOpenOutline16 />}
             </span>
@@ -710,11 +1112,12 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
             </span>
           </span>
           <span className={styles.groupName}>{group.name}</span>
-          <span
-            className={styles.groupActions}
-            onClick={(event) => event.stopPropagation()}
-            onDragStart={(event) => event.preventDefault()}
-          >
+          {selectMode ? null : (
+            <span
+              className={styles.groupActions}
+              onClick={(event) => event.stopPropagation()}
+              onDragStart={(event) => event.preventDefault()}
+            >
             <Menu options={groupMenuOptions}>
               {({ toggle }) => (
                 <IconButton
@@ -729,14 +1132,37 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
               tooltip={t('addSessionInGroup')}
               onClick={() => {
                 expandGroup(group.id)
+                setPendingNewChat({ groupId: group.id, createdAt: Date.now() })
                 newChat(group.id)
                 closeMobileSider()
               }}
             />
-          </span>
+            </span>
+          )}
         </div>
         {!collapsed ? (
           <div className={styles.groupChildren} role="group">
+            {!selectMode && pendingNewChat?.groupId === group.id ? (
+              <SessionItem
+                key="pending-new-chat"
+                session={{
+                  id: 'pending-new-chat',
+                  title: '',
+                  createdAt: pendingNewChat.createdAt,
+                  updatedAt: pendingNewChat.createdAt,
+                  groupId: group.id,
+                  archived: false,
+                }}
+                active
+                depth={depth}
+                showTime={sessionInfoVisible}
+                timeLabel={formatRelativeTime(pendingNewChat.createdAt, now, locale)}
+                actions={false}
+                onDelete={() => undefined}
+                onMove={() => undefined}
+                onSelect={() => newChat(group.id)}
+              />
+            ) : null}
             {renderContainer(group.id, depth)}
           </div>
         ) : null}
@@ -765,11 +1191,36 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
     [matchingSessions]
   )
 
+  const enterSelectMode = () => {
+    setSearchOpen(false)
+    setSearchQuery('')
+    setSelectMode(true)
+  }
+
+  const exitSelectMode = () => {
+    setSelectMode(false)
+    setSelectedKeys(new Set())
+    setGroupAllKeys(new Set())
+  }
+
   const showEmptySearch =
     (isSearching || filter === 'archivedOnly') && matchingSessions.length === 0
 
   return (
-    <div className={clsx(styles.sider, mobile && styles.mobile)}>
+    <div
+      className={clsx(
+        styles.sider,
+        mobile && styles.mobile,
+        !mobile && collapsed && styles.siderCollapsed,
+        resizingWidth !== null && styles.resizing
+      )}
+      style={mobile ? undefined : { width: collapsed ? 0 : (resizingWidth ?? siderWidth) }}
+    >
+      <div
+        className={styles.siderInner}
+        style={mobile ? undefined : { width: resizingWidth ?? siderWidth }}
+        aria-hidden={!mobile && collapsed ? true : undefined}
+      >
       <div className={styles.top}>
         <div className={styles.appName} style={{ color: brandColorValue(brandColor) }}>
           <BrandMark icon={brandIcon} size={22} />
@@ -811,70 +1262,106 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
         </button>
       </div>
       <div className={styles.sessionArea}>
-        <div className={styles.areaHeader}>
-          <span className={styles.areaTitle}>{t('sidebarSessionArea')}</span>
-          <div className={styles.areaActions}>
-            <IconButton
-              icon={<IconSelectOutline16 />}
-              tooltip={t('selectSessionsHint')}
-              onClick={() => undefined}
-            />
-            <IconButton
-              icon={<IconSearchOutline16 />}
-              tooltip={t('searchSessions')}
-              aria-pressed={searchOpen}
-              className={clsx(searchOpen && styles.headerActionActive)}
-              onClick={() => {
-                if (searchOpen) {
-                  setSearchOpen(false)
-                  setSearchQuery('')
-                } else {
-                  setSearchOpen(true)
-                }
-              }}
-            />
-            <Menu options={viewOptions}>
-              {({ toggle }) => (
-                <IconButton
-                  icon={<IconSlidersOutline16 />}
-                  tooltip={t('viewOptions')}
-                  onClick={toggle}
+        <div className={clsx(styles.areaHeader, searchOpen && styles.areaHeaderSearching)}>
+          {searchOpen ? (
+            <div className={styles.searchOverlay}>
+              <div className={styles.searchBox}>
+                <span className={styles.searchIcon}>
+                  <IconSearchOutline16 />
+                </span>
+                <input
+                  ref={searchInputRef}
+                  className={styles.searchInput}
+                  value={searchQuery}
+                  placeholder={t('searchSessions')}
+                  aria-label={t('searchSessions')}
+                  onChange={(event) => setSearchQuery(event.target.value)}
                 />
-              )}
-            </Menu>
-            <IconButton
-              icon={<IconFolderPlusOutline16 />}
-              tooltip={t('addGroup')}
-              onClick={() => setGroupEditor({ mode: 'create', parentId: null, value: '' })}
-            />
-          </div>
+                <button
+                  type="button"
+                  className={styles.searchClear}
+                  aria-label={t('close')}
+                  onClick={() => {
+                    setSearchQuery('')
+                    setSearchOpen(false)
+                  }}
+                >
+                  <IconCloseFill14 />
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className={styles.areaLeft}>
+                {selectMode ? (
+                  <div className={styles.selectBar}>
+                    <SidebarCheckbox
+                      checked={allSelected}
+                      indeterminate={someSelected}
+                      label={t('selectAllSessions')}
+                      onChange={toggleSelectAll}
+                    />
+                    <Menu options={multiSelectOptions}>
+                      {({ toggle }) => (
+                        <IconButton
+                          icon={<IconEllipsisOutline16 />}
+                          tooltip={t('more')}
+                          onClick={toggle}
+                        />
+                      )}
+                    </Menu>
+                  </div>
+                ) : (
+                  <span className={styles.areaTitle}>{t('sidebarSessionArea')}</span>
+                )}
+              </div>
+              <div className={styles.areaActions}>
+                <IconButton
+                  icon={selectMode ? <IconCloseFill14 /> : <IconSelectOutline16 />}
+                  tooltip={selectMode ? t('exitMultiSelect') : t('selectSessions')}
+                  aria-pressed={selectMode}
+                  className={clsx(selectMode && styles.headerActionActive)}
+                  onClick={() => {
+                    if (selectMode) {
+                      exitSelectMode()
+                    } else {
+                      enterSelectMode()
+                    }
+                  }}
+                />
+                <IconButton
+                  icon={<IconSearchOutline16 />}
+                  tooltip={t('searchSessions')}
+                  aria-pressed={searchOpen}
+                  className={clsx(searchOpen && styles.headerActionActive)}
+                  onClick={() => {
+                    if (searchOpen) {
+                      setSearchOpen(false)
+                      setSearchQuery('')
+                    } else {
+                      exitSelectMode()
+                      setSearchOpen(true)
+                    }
+                  }}
+                />
+                <Menu options={viewOptions}>
+                  {({ toggle }) => (
+                    <IconButton
+                      icon={<IconSlidersOutline16 />}
+                      tooltip={t('viewOptions')}
+                      onClick={toggle}
+                    />
+                  )}
+                </Menu>
+                <IconButton
+                  icon={<IconFolderPlusOutline16 />}
+                  tooltip={t('addGroup')}
+                  onClick={() => setGroupEditor({ mode: 'create', parentId: null, value: '' })}
+                />
+              </div>
+            </>
+          )}
         </div>
-        {searchOpen ? (
-          <div className={styles.searchBox}>
-            <span className={styles.searchIcon}>
-              <IconSearchOutline16 />
-            </span>
-            <input
-              className={styles.searchInput}
-              value={searchQuery}
-              autoFocus
-              placeholder={t('searchSessions')}
-              aria-label={t('searchSessions')}
-              onChange={(event) => setSearchQuery(event.target.value)}
-            />
-            <button
-              type="button"
-              className={styles.searchClear}
-              aria-label={t('close')}
-              onClick={() => {
-                setSearchQuery('')
-                setSearchOpen(false)
-              }}
-            >
-              <IconCloseFill14 />
-            </button>
-          </div>
-        ) : null}
         <div className={styles.listWrap}>
           <div className={styles.list} role="tree" aria-label={t('sidebarSessionArea')}>
             {viewMode === 'flat'
@@ -912,6 +1399,7 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
           </span>
           <span className={styles.settingsLabel}>{t('settings')}</span>
         </button>
+      </div>
       </div>
       {deleting ? (
         <Modal
@@ -1045,6 +1533,84 @@ export const Sider = ({ mobile = false }: { mobile?: boolean }) => {
           {t('deleteGroupDescription')}
         </Modal>
       ) : null}
+      {multiDeletePlan ? (
+        <Modal
+          title={t('multiDeleteTitle')}
+          onClose={() => {
+            if (!multiDeletePending) {
+              setMultiDeletePlan(null)
+            }
+          }}
+          footer={
+            <>
+              <Button
+                variant="outlined"
+                disabled={multiDeletePending}
+                onClick={() => setMultiDeletePlan(null)}
+              >
+                {t('cancel')}
+              </Button>
+              <Button
+                variant="danger"
+                disabled={multiDeletePending}
+                onClick={async () => {
+                  const plan = multiDeletePlan
+                  setMultiDeletePending(true)
+                  try {
+                    const groupSet = new Set(plan.groupIds)
+                    const fallbackFor = (groupId: string | null | undefined) => {
+                      let current = groupId ?? null
+                      const seen = new Set<string>()
+                      while (current && groupSet.has(current) && !seen.has(current)) {
+                        seen.add(current)
+                        current = groupMap.get(current)?.parentId ?? null
+                      }
+                      return current && groupMap.has(current) ? current : null
+                    }
+                    const selectedIds = new Set(plan.sessionIds)
+                    for (const session of useChatStore.getState().sessions) {
+                      if (
+                        !selectedIds.has(session.id) &&
+                        session.groupId &&
+                        groupSet.has(session.groupId)
+                      ) {
+                        moveSessionToGroup(session.id, fallbackFor(session.groupId))
+                      }
+                    }
+                    for (const id of plan.sessionIds) {
+                      await removeSession(id)
+                    }
+                    for (const id of plan.groupIds) {
+                      removeGroup(id)
+                    }
+                    setSelectedKeys(new Set())
+                    setGroupAllKeys(new Set())
+                    setMultiDeletePlan(null)
+                  } finally {
+                    setMultiDeletePending(false)
+                  }
+                }}
+              >
+                {t('delete')}
+              </Button>
+            </>
+          }
+        >
+          {t('multiDeleteDescription')}
+        </Modal>
+      ) : null}
+      {mobile || collapsed ? null : (
+        <div
+          className={clsx(
+            styles.resizeHandle,
+            resizingWidth !== null && styles.resizeHandleActive
+          )}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={t('resizeSidebar')}
+          onPointerDown={startResize}
+        />
+      )}
     </div>
   )
 }
