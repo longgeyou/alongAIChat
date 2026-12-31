@@ -843,3 +843,135 @@ export const IconContextOutline16 = () => (
   </svg>
 )
 
+
+/** 管理页：Ollama / 模型 */
+export const IconCpuOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <rect x="7" y="7" width="10" height="10" rx="2.2" stroke="currentColor" strokeWidth="1.7" />
+    <path
+      d="M10 2.8v2.4M14 2.8v2.4M10 18.8v2.4M14 18.8v2.4M2.8 10h2.4M2.8 14h2.4M18.8 10h2.4M18.8 14h2.4"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+    />
+  </svg>
+)
+
+/** 管理页：用户 */
+export const IconUsersOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <circle cx="9" cy="8" r="3.1" stroke="currentColor" strokeWidth="1.7" />
+    <path
+      d="M3 19.2c0-3.2 2.7-5.4 6-5.4s6 2.2 6 5.4"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+    />
+    <circle cx="17.2" cy="9.2" r="2.2" stroke="currentColor" strokeWidth="1.7" />
+    <path
+      d="M16.4 14.2c2.6.2 4.6 1.8 4.6 4.4"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+    />
+  </svg>
+)
+
+/** 管理页：统计 */
+export const IconChartOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <path
+      d="M4.5 20V11M10.5 20V4.5M16.5 20v-6.5M21 20H3"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+    />
+  </svg>
+)
+
+/** 管理页：后端管理 */
+export const IconTerminalOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <rect x="3" y="4" width="18" height="16" rx="2.4" stroke="currentColor" strokeWidth="1.7" />
+    <path
+      d="M7 9.2l3 2.8-3 2.8M12.6 15H17"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+)
+
+/** 运行中脉动 */
+export const IconPulseOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <path
+      d="M2.8 12h4l2.6-6.4 4.3 12.8 2.5-6.4h5"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+)
+
+/** 数据库 */
+export const IconDatabaseOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <ellipse cx="12" cy="5.6" rx="7.2" ry="2.6" stroke="currentColor" strokeWidth="1.7" />
+    <path
+      d="M4.8 5.6v6.2c0 1.44 3.22 2.6 7.2 2.6s7.2-1.16 7.2-2.6V5.6M4.8 11.8v6.2c0 1.44 3.22 2.6 7.2 2.6s7.2-1.16 7.2-2.6v-6.2"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+    />
+  </svg>
+)
+
+/** 模型立方体 */
+export const IconCubeOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <path
+      d="M12 3l8 4.4v9.2L12 21l-8-4.4V7.4L12 3Z"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinejoin="round"
+    />
+    <path
+      d="M4.2 7.5l7.8 4.3 7.8-4.3M12 11.8V21"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+)
+
+/** 卸载 / 弹出 */
+export const IconEjectOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <path d="M12 4.5l7 8H5l7-8Z" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
+    <path d="M5.5 17.5h13" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+  </svg>
+)
+
+/** 列表项中的对话气泡 */
+export const IconBubbleOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <path
+      d="M4.2 5.2h15.6a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9.2l-4.8 3.6V6.2a1 1 0 0 1 1-1Z"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinejoin="round"
+    />
+  </svg>
+)
+
+/** 显存 / 芯片 */
+export const IconChipOutline16 = () => (
+  <svg width={16} height={16} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <rect x="6" y="6" width="12" height="12" rx="2.4" stroke="currentColor" strokeWidth="1.7" />
+    <rect x="9.4" y="9.4" width="5.2" height="5.2" rx="1" stroke="currentColor" strokeWidth="1.5" />
+  </svg>
+)

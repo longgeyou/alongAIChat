@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { apiJson } from './backend.js'
 import type { ChatModel, MessageUsage } from './api/types.js'
 import type { AssistantMessage, Message } from './chat/types.js'
 
@@ -72,7 +73,6 @@ export const DEFAULT_BILLING: BillingSettings = {
   },
 }
 
-const STORAGE_KEY = 'chat-demo:billing'
 const MAX_PRICE = 1_000_000
 const PRICE_KINDS: readonly PriceKind[] = ['cacheHit', 'cacheMiss', 'output']
 const PERIODS: readonly BillingPeriod[] = ['peak', 'offpeak']
@@ -153,80 +153,63 @@ const cloneDefaults = (): BillingSettings => ({
 const isPrice = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= MAX_PRICE
 
-const readStored = (): BillingSettings => {
+const parseBilling = (raw: unknown): BillingSettings => {
   const fallback = cloneDefaults()
-  let raw: string | null = null
-  try {
-    raw = localStorage.getItem(STORAGE_KEY)
-  } catch {
+  if (!raw || typeof raw !== 'object') {
     return fallback
   }
-  if (!raw) {
-    return fallback
+  const parsed = raw as Partial<BillingSettings>
+  if (BILLING_PERIOD_MODES.includes(parsed.periodMode as BillingPeriodMode)) {
+    fallback.periodMode = parsed.periodMode as BillingPeriodMode
   }
-  try {
-    const parsed = JSON.parse(raw) as Partial<BillingSettings> | null
-    if (!parsed || typeof parsed !== 'object') {
-      return fallback
-    }
-    if (BILLING_PERIOD_MODES.includes(parsed.periodMode as BillingPeriodMode)) {
-      fallback.periodMode = parsed.periodMode as BillingPeriodMode
-    }
-    const schedule = parsed.schedule
-    if (schedule && typeof schedule === 'object') {
-      for (const day of WEEKDAYS) {
-        const ranges = schedule[day]
-        if (!Array.isArray(ranges)) {
-          continue
-        }
-        fallback.schedule[day] = ranges.flatMap((range) => {
-          if (!range || typeof range !== 'object') {
-            return []
-          }
-          const candidate = {
-            start: String(range.start ?? ''),
-            end: String(range.end ?? ''),
-          }
-          return isValidTimeRange(candidate) ? [candidate] : []
-        })
-      }
-    }
-    for (const model of MODELS) {
-      const prices = parsed.prices?.[model]
-      if (!prices || typeof prices !== 'object') {
+  const schedule = parsed.schedule
+  if (schedule && typeof schedule === 'object') {
+    for (const day of WEEKDAYS) {
+      const ranges = schedule[day]
+      if (!Array.isArray(ranges)) {
         continue
       }
-      for (const kind of PRICE_KINDS) {
-        const pair = prices[kind]
-        if (!pair || typeof pair !== 'object') {
-          continue
+      fallback.schedule[day] = ranges.flatMap((range) => {
+        if (!range || typeof range !== 'object') {
+          return []
         }
-        for (const period of PERIODS) {
-          if (isPrice(pair[period])) {
-            fallback.prices[model][kind][period] = pair[period]
-          }
+        const candidate = {
+          start: String(range.start ?? ''),
+          end: String(range.end ?? ''),
+        }
+        return isValidTimeRange(candidate) ? [candidate] : []
+      })
+    }
+  }
+  for (const model of MODELS) {
+    const prices = parsed.prices?.[model]
+    if (!prices || typeof prices !== 'object') {
+      continue
+    }
+    for (const kind of PRICE_KINDS) {
+      const pair = prices[kind]
+      if (!pair || typeof pair !== 'object') {
+        continue
+      }
+      for (const period of PERIODS) {
+        if (isPrice(pair[period])) {
+          fallback.prices[model][kind][period] = pair[period]
         }
       }
     }
-    return fallback
-  } catch {
-    return fallback
   }
+  return fallback
 }
 
 const writeStored = (settings: BillingSettings) => {
-  try {
-    localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({
-        periodMode: settings.periodMode,
-        prices: settings.prices,
-        schedule: settings.schedule,
-      })
-    )
-  } catch {
-    // 存储不可用时只在内存中生效
-  }
+  void apiJson('PUT', '/api/billing', {
+    periodMode: settings.periodMode,
+    prices: settings.prices,
+    schedule: settings.schedule,
+  }).catch((error: unknown) => {
+    // eslint-disable-next-line no-console
+    console.error('[billing] save failed', error)
+  })
 }
 
 type BillingState = BillingSettings & {
@@ -238,7 +221,7 @@ type BillingState = BillingSettings & {
 }
 
 export const useBilling = create<BillingState>((set, get) => ({
-  ...readStored(),
+  ...cloneDefaults(),
   setPrice: (model, kind, period, value) => {
     if (!isPrice(value)) {
       return
@@ -282,6 +265,12 @@ export const useBilling = create<BillingState>((set, get) => ({
     writeStored({ periodMode: get().periodMode, prices: get().prices, schedule })
   },
 }))
+
+/** 用后端 bootstrap / billing 返回的数据填充计费设置。 */
+export const hydrateBilling = (input: unknown) => {
+  const parsed = parseBilling(input)
+  useBilling.setState(parsed)
+}
 
 const WEEKDAY_BY_SHORT: Record<string, Weekday> = {
   Mon: 'mon',
@@ -417,13 +406,26 @@ export const estimateCost = (
 export const costForMessage = (
   message: AssistantMessage,
   settings: BillingSettings
-): CostBreakdown | null =>
-  estimateCost(
+): CostBreakdown | null => {
+  if (message.provider === 'ollama') {
+    return {
+      period: 'offpeak',
+      hitTokens: 0,
+      missTokens: 0,
+      outputTokens: message.usage?.output_tokens ?? 0,
+      hitCost: 0,
+      missCost: 0,
+      outputCost: 0,
+      total: 0,
+    }
+  }
+  return estimateCost(
     message.usage,
     message.responseModel ?? message.model,
     message.createdAt,
     settings
   )
+}
 
 export type SessionUsageSummary = {
   answers: number

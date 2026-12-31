@@ -9,3 +9,9 @@ build/
 .env.*
 !.env.example
 tmp/
+
+# 本地后端数据与运行产物
+data/
+logs/
+__pycache__/
+*.pyc

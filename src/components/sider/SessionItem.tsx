@@ -17,6 +17,7 @@ import type { SessionSummary } from '../../services/chat/types.js'
 import { IconButton } from '../base/IconButton.js'
 import { Menu } from '../base/Menu.js'
 import { closeMobileSider } from './mobileSiderState.js'
+import { showChat } from '../../app/viewState.js'
 import { SidebarCheckbox } from './SidebarCheckbox.js'
 import styles from './SessionItem.module.css'
 
@@ -115,6 +116,7 @@ export const SessionItem = ({
           onToggleSelect?.()
           return
         }
+        showChat()
         if (onSelect) {
           onSelect()
         } else {

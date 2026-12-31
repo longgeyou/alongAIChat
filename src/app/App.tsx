@@ -25,6 +25,11 @@ import { BrandMark } from '../components/base/BrandMark.js'
 import { applyBrandThemeColor, useTheme } from './theme.js'
 import { CollapsedSider } from '../components/sider/CollapsedSider.js'
 import { closeMobileSider } from '../components/sider/mobileSiderState.js'
+import { useAppView } from './viewState.js'
+import { AdminOllama } from '../components/admin/AdminOllama.js'
+import { AdminUsers } from '../components/admin/AdminUsers.js'
+import { AdminStats } from '../components/admin/AdminStats.js'
+import { AdminBackend } from '../components/admin/AdminBackend.js'
 import { MobileSider, Sider } from '../components/sider/Sider.js'
 import styles from './App.module.css'
 
@@ -55,6 +60,7 @@ export const App = () => {
     state.activeId === null ? false : Object.hasOwn(state.streaming, state.activeId)
   )
   const activeId = useChatStore((state) => state.activeId)
+  const view = useAppView((state) => state.view)
 
   usePreventPageScroll(isMobile)
 
@@ -117,8 +123,11 @@ export const App = () => {
 
   useEffect(() => {
     void initChat()
-    // 首次打开先在设置里输入 API Key
-    ensureApiKey()
+    // 仅在聊天页且使用 DeepSeek 时提示配置 API Key；管理页和本地模型不需要 Key
+    const settings = useSettings.getState()
+    if (useAppView.getState().view === 'chat' && settings.provider !== 'ollama') {
+      ensureApiKey()
+    }
   }, [])
 
   return (
@@ -140,6 +149,18 @@ export const App = () => {
             </div>
           ) : null}
           <div className={styles.content}>
+            {view !== 'chat' ? (
+              view === 'ollama' ? (
+                <AdminOllama />
+              ) : view === 'users' ? (
+                <AdminUsers />
+              ) : view === 'stats' ? (
+                <AdminStats />
+              ) : (
+                <AdminBackend />
+              )
+            ) : (
+              <>
             {siderCollapsed ? <CollapsedSider /> : null}
             {!ready || (activeId !== null && !session) ? (
               <div className={styles.loadingView}>
@@ -175,6 +196,8 @@ export const App = () => {
               />
             ) : (
               <Welcome />
+            )}
+              </>
             )}
           </div>
         </main>

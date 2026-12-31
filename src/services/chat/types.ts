@@ -82,6 +82,10 @@ export type AssistantMessage = MessageBranch & {
   finishedAt?: number
   /** 请求时选择的模型；未记录时为 null，续写使用当前默认模型。 */
   model: ChatModel | null
+  /** 回答来源厂商；DeepSeek 为云端接口，Ollama 为本地模型。 */
+  provider?: 'deepseek' | 'ollama'
+  /** 本地模型名称（仅 provider 为 ollama 时有值）。 */
+  ollamaModel?: string
   /** 服务端 message_start 返回的实际模型；旧记录缺省时回退到请求模型。 */
   responseModel?: string
   /** 请求时是否开启深度思考 */

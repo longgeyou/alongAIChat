@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { apiJson } from '../backend.js'
 
 export type SidebarViewMode = 'tree' | 'flat'
 export type SidebarSortMode = 'manual' | 'recent'
@@ -16,8 +17,6 @@ type SidebarLayoutState = {
   setFilter: (filter: SidebarFilter) => void
 }
 
-const KEY = 'chat-demo:sidebar-layout'
-
 export const groupItemKey = (id: string) => `g:${id}`
 export const sessionItemKey = (id: string) => `s:${id}`
 export const containerKey = (parentId: string | null) => parentId ?? 'root'
@@ -26,66 +25,28 @@ const VIEW_MODES: readonly SidebarViewMode[] = ['tree', 'flat']
 const SORT_MODES: readonly SidebarSortMode[] = ['manual', 'recent']
 const FILTERS: readonly SidebarFilter[] = ['hideArchived', 'all', 'archivedOnly']
 
-const readLayout = () => {
-  try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(KEY) ?? 'null')
-    if (typeof parsed !== 'object' || parsed === null) {
-      return { order: {}, viewMode: 'tree' as SidebarViewMode, sortMode: 'manual' as SidebarSortMode, filter: 'hideArchived' as SidebarFilter }
-    }
-    const data = parsed as Partial<{
-      order: unknown
-      viewMode: unknown
-      sortMode: unknown
-      filter: unknown
-    }>
-    const order: Record<string, string[]> = {}
-    if (typeof data.order === 'object' && data.order !== null) {
-      for (const [container, value] of Object.entries(data.order)) {
-        if (Array.isArray(value)) {
-          order[container] = value.filter((item): item is string => typeof item === 'string')
-        }
-      }
-    }
-    return {
-      order,
-      viewMode: VIEW_MODES.includes(data.viewMode as SidebarViewMode)
-        ? (data.viewMode as SidebarViewMode)
-        : 'tree',
-      sortMode: SORT_MODES.includes(data.sortMode as SidebarSortMode)
-        ? (data.sortMode as SidebarSortMode)
-        : 'manual',
-      filter: FILTERS.includes(data.filter as SidebarFilter)
-        ? (data.filter as SidebarFilter)
-        : 'hideArchived',
-    }
-  } catch {
-    return { order: {}, viewMode: 'tree' as SidebarViewMode, sortMode: 'manual' as SidebarSortMode, filter: 'hideArchived' as SidebarFilter }
-  }
+export const DEFAULT_SIDEBAR_LAYOUT = {
+  order: {} as Record<string, string[]>,
+  viewMode: 'tree' as SidebarViewMode,
+  sortMode: 'manual' as SidebarSortMode,
+  filter: 'hideArchived' as SidebarFilter,
 }
 
-const initial = readLayout()
-
 const writeLayout = (state: Pick<SidebarLayoutState, 'order' | 'viewMode' | 'sortMode' | 'filter'>) => {
-  try {
-    localStorage.setItem(
-      KEY,
-      JSON.stringify({
-        order: state.order,
-        viewMode: state.viewMode,
-        sortMode: state.sortMode,
-        filter: state.filter,
-      })
-    )
-  } catch {
-    // 存储不可用时只在本次会话内生效。
-  }
+  void apiJson('PUT', '/api/sidebar', {
+    order: state.order,
+    viewMode: state.viewMode,
+    sortMode: state.sortMode,
+    filter: state.filter,
+  }).catch((error: unknown) => {
+    // eslint-disable-next-line no-console
+    console.error('[sidebar] save failed', error)
+  })
 }
 
 export const useSidebarLayout = create<SidebarLayoutState>((set, get) => ({
-  order: initial.order,
-  viewMode: initial.viewMode,
-  sortMode: initial.sortMode,
-  filter: initial.filter,
+  ...DEFAULT_SIDEBAR_LAYOUT,
+  order: {},
   placeKey: (key, parentId, keys) => {
     const target = containerKey(parentId)
     const order = { ...get().order }
@@ -120,3 +81,38 @@ export const useSidebarLayout = create<SidebarLayoutState>((set, get) => ({
     writeLayout({ ...get(), filter })
   },
 }))
+
+/** 用后端 bootstrap / sidebar 返回的数据填充当前用户的侧栏布局。 */
+export const hydrateSidebarLayout = (input: unknown) => {
+  const base = { ...DEFAULT_SIDEBAR_LAYOUT, order: {} as Record<string, string[]> }
+  if (typeof input !== 'object' || input === null) {
+    useSidebarLayout.setState(base)
+    return
+  }
+  const data = input as Partial<{
+    order: unknown
+    viewMode: unknown
+    sortMode: unknown
+    filter: unknown
+  }>
+  const order: Record<string, string[]> = {}
+  if (typeof data.order === 'object' && data.order !== null) {
+    for (const [container, value] of Object.entries(data.order)) {
+      if (Array.isArray(value)) {
+        order[container] = value.filter((item): item is string => typeof item === 'string')
+      }
+    }
+  }
+  useSidebarLayout.setState({
+    order,
+    viewMode: VIEW_MODES.includes(data.viewMode as SidebarViewMode)
+      ? (data.viewMode as SidebarViewMode)
+      : 'tree',
+    sortMode: SORT_MODES.includes(data.sortMode as SidebarSortMode)
+      ? (data.sortMode as SidebarSortMode)
+      : 'manual',
+    filter: FILTERS.includes(data.filter as SidebarFilter)
+      ? (data.filter as SidebarFilter)
+      : 'hideArchived',
+  })
+}

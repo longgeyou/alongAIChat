@@ -3,6 +3,7 @@ import { translate } from '../../i18n/index.js'
 import { getAbortReason, throwIfAborted } from '../../utils/abort.js'
 import { createId } from '../../utils/id.js'
 import { ApiError, streamMessage } from '../api/client.js'
+import { streamOllamaChat, type OllamaChatMessage } from '../api/ollamaChat.js'
 import type { ChatModel, CreateMessageRequest } from '../api/types.js'
 import { extractFileIds, getFileErrorCode, isRetryableApiError } from '../api/errors.js'
 import {
@@ -27,6 +28,7 @@ import {
   applyEvent,
   canContinueReply,
   getContextRounds,
+  getReplyText,
   settleReply,
   toRequestMessages,
 } from './reply.js'
@@ -297,12 +299,31 @@ export const bindChatPersistence = () => {
 
 /** 按当前参数创建回复：把模型、思考强度、输出限制和温度一起作为本轮快照保存。 */
 const createReply = (): AssistantMessage => {
-  const { model, reasoningEffort, maxTokens, temperature, search } = useSettings.getState()
+  const settings = useSettings.getState()
+  if (settings.provider === 'ollama' && settings.ollamaModel) {
+    return {
+      id: createId(),
+      role: 'assistant',
+      createdAt: Date.now(),
+      model: null,
+      provider: 'ollama',
+      ollamaModel: settings.ollamaModel,
+      thinking: settings.ollamaThink,
+      maxTokens: null,
+      temperature: settings.temperature,
+      search: false,
+      prefix: true,
+      status: 'pending',
+      blocks: [],
+    }
+  }
+  const { model, reasoningEffort, maxTokens, temperature, search } = settings
   return {
     id: createId(),
     role: 'assistant',
     createdAt: Date.now(),
     model,
+    provider: 'deepseek',
     thinking: reasoningEffort !== 'none',
     reasoningEffort,
     maxTokens,
@@ -312,6 +333,20 @@ const createReply = (): AssistantMessage => {
     status: 'pending',
     blocks: [],
   }
+}
+
+/** 把历史中可用的问答轮次与本次提问转换为 Ollama 的 messages 数组。 */
+const toOllamaMessages = (history: Message[], question: UserMessage): OllamaChatMessage[] => {
+  const messages: OllamaChatMessage[] = [{ role: 'system', content: SYSTEM_PROMPT }]
+  for (const [user, reply] of getContextRounds(history)) {
+    messages.push({ role: 'user', content: user.content })
+    const text = getReplyText(reply)
+    if (text) {
+      messages.push({ role: 'assistant', content: text })
+    }
+  }
+  messages.push({ role: 'user', content: question.content })
+  return messages
 }
 
 /** 仍在生成中的回复（页面关闭或导出时未结束）按「已停止」处理 */
@@ -1140,9 +1175,10 @@ const waitForRetry = (attempt: number, signal: AbortSignal) =>
  */
 const streamReply = async (sessionId: string, initial: AssistantMessage, request: Request) => {
   const controller = new AbortController()
+  const isOllama = initial.provider === 'ollama'
   const model = initial.model ?? MODEL
-  /** v4-pro 暂不支持服务端工具与自动标题，请求里必须完全省略这些能力。 */
-  const supportsServerTools = model === 'deepseek-flash'
+  /** v4-pro 与本地模型不支持服务端工具与自动标题，请求里必须完全省略这些能力。 */
+  const supportsServerTools = !isOllama && model === 'deepseek-flash'
   if (supportsServerTools && !getSession(sessionId)?.title) {
     titleRequests.add(controller)
   } else if (!supportsServerTools && !getSession(sessionId)?.title) {
@@ -1170,7 +1206,9 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
       let preparing = true
       let receivedContent = false
       try {
-        const prepared = await prepareFiles(sessionId, request, controller.signal)
+        const prepared = isOllama
+          ? { history: request.history, question: request.question, prefix: request.prefix }
+          : await prepareFiles(sessionId, request, controller.signal)
         preparing = false
         // 附件就绪后获取本轮信息；续写沿用原回答快照，重新生成的快照独立保存。
         // v4-pro 不支持 latest_reminder，既不生成也不回放历史快照。
@@ -1182,43 +1220,62 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
         reply = { ...reply, latestReminder }
         updateReply(sessionId, reply)
         persist(sessionId)
-        const messages = toRequestMessages(
-          prepared.history,
-          prepared.question,
-          prepared.prefix,
-          initial.thinking ?? false,
-          latestReminder,
-          supportsServerTools
-        )
-        // 新记录用 adaptive + output_config.effort 控制强度；旧记录保持 enabled/disabled 行为。
-        const effort =
-          initial.reasoningEffort ?? (initial.thinking ? 'high' : 'none')
-        const thinking: CreateMessageRequest['thinking'] =
-          initial.reasoningEffort === undefined
-            ? { type: initial.thinking ? 'enabled' : 'disabled' }
-            : { type: effort === 'none' ? 'disabled' : 'adaptive' }
-        const events = streamMessage(
-          useSettings.getState().apiKey ?? '',
-          {
-            model,
-            system: SYSTEM_PROMPT,
-            messages,
-            thinking,
-            output_config: { effort },
-            ...(initial.maxTokens !== null && initial.maxTokens !== undefined
-              ? { max_tokens: initial.maxTokens }
-              : {}),
-            ...(initial.temperature !== null && initial.temperature !== undefined
-              ? { temperature: initial.temperature }
-              : {}),
-            safety_check: SAFETY_CHECK,
-            tools: supportsServerTools ? serverTools(initial.search ?? false) : [],
-            ...(supportsServerTools && titleRequests.has(controller)
-              ? { title: { enabled: true } }
-              : {}),
-          },
-          controller.signal
-        )
+        let events: AsyncGenerator<import('../api/types.js').MessageStreamEvent>
+        if (isOllama) {
+          const ollamaName = initial.ollamaModel ?? useSettings.getState().ollamaModel
+          if (!ollamaName) {
+            throw new ApiError('protocol', '请先选择 Ollama 本地模型')
+          }
+          events = streamOllamaChat(
+            {
+              model: ollamaName,
+              messages: toOllamaMessages(prepared.history, prepared.question),
+              think: Boolean(initial.thinking),
+              ...(initial.temperature !== null && initial.temperature !== undefined
+                ? { options: { temperature: initial.temperature } }
+                : {}),
+            },
+            controller.signal
+          )
+        } else {
+          const messages = toRequestMessages(
+            prepared.history,
+            prepared.question,
+            prepared.prefix,
+            initial.thinking ?? false,
+            latestReminder,
+            supportsServerTools
+          )
+          // 新记录用 adaptive + output_config.effort 控制强度；旧记录保持 enabled/disabled 行为。
+          const effort =
+            initial.reasoningEffort ?? (initial.thinking ? 'high' : 'none')
+          const thinking: CreateMessageRequest['thinking'] =
+            initial.reasoningEffort === undefined
+              ? { type: initial.thinking ? 'enabled' : 'disabled' }
+              : { type: effort === 'none' ? 'disabled' : 'adaptive' }
+          events = streamMessage(
+            useSettings.getState().apiKey ?? '',
+            {
+              model,
+              system: SYSTEM_PROMPT,
+              messages,
+              thinking,
+              output_config: { effort },
+              ...(initial.maxTokens !== null && initial.maxTokens !== undefined
+                ? { max_tokens: initial.maxTokens }
+                : {}),
+              ...(initial.temperature !== null && initial.temperature !== undefined
+                ? { temperature: initial.temperature }
+                : {}),
+              safety_check: SAFETY_CHECK,
+              tools: supportsServerTools ? serverTools(initial.search ?? false) : [],
+              ...(supportsServerTools && titleRequests.has(controller)
+                ? { title: { enabled: true } }
+                : {}),
+            },
+            controller.signal
+          )
+        }
         const blockIndexes = new Map<number, number>()
         for await (const event of events) {
           receivedContent ||= event.type === 'content_block_start'

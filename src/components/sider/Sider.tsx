@@ -11,8 +11,13 @@ import {
 import { useTranslate } from '../../i18n/index.js'
 import {
   IconArchiveOutline16,
+  IconCheckOutline16,
   IconChevronDownOutline14,
   IconChevronRightOutline14,
+  IconChartOutline16,
+  IconCpuOutline16,
+  IconTerminalOutline16,
+  IconUsersOutline16,
   IconClockOutline16,
   IconCloseFill14,
   IconEditOutline16,
@@ -22,10 +27,8 @@ import {
   IconFolderOutline16,
   IconFolderPlusOutline16,
   IconDownloadOutline16,
-  IconGridOutline16,
   IconListOutline16,
   IconPanelLeftOutline16,
-  IconPluginOutline16,
   IconPlusOutline16,
   IconSearchOutline16,
   IconSelectOutline16,
@@ -74,6 +77,8 @@ import { showToast } from '../base/toastState.js'
 import { openSettings } from '../settings/settingsDialogState.js'
 import { exportSelectedHistoryText } from '../../services/chat/backup.js'
 import { closeMobileSider, useMobileSider } from './mobileSiderState.js'
+import { useAppView } from '../../app/viewState.js'
+import { activateUser, useUsers } from '../../services/users.js'
 import { SessionItem } from './SessionItem.js'
 import { SidebarCheckbox } from './SidebarCheckbox.js'
 import styles from './Sider.module.css'
@@ -160,6 +165,12 @@ const downloadBlob = (name: string, blob: Blob) => {
 /** 展开的侧边栏：标题、新对话、功能占位、按可嵌套分组组织的会话区，以及底部设置；移动端放在抽屉里 */
 export const Sider = ({ mobile = false, collapsed = false }: { mobile?: boolean; collapsed?: boolean }) => {
   const t = useTranslate()
+  const view = useAppView((state) => state.view)
+  const setView = useAppView((state) => state.setView)
+  const users = useUsers((state) => state.users)
+  const activeUserId = useUsers((state) => state.activeUserId)
+  const [userPopOpen, setUserPopOpen] = useState(false)
+  const activeUser = users.find((user) => user.id === activeUserId)
   const sessions = useChatStore((state) => state.sessions)
   const activeId = useChatStore((state) => state.activeId)
   const newChatGroupId = useChatStore((state) => state.newChatGroupId)
@@ -1132,6 +1143,7 @@ export const Sider = ({ mobile = false, collapsed = false }: { mobile?: boolean;
                 expandGroup(group.id)
                 setPendingNewChat({ groupId: group.id, createdAt: Date.now() })
                 newChat(group.id)
+                setView('chat')
                 closeMobileSider()
               }}
             />
@@ -1158,7 +1170,10 @@ export const Sider = ({ mobile = false, collapsed = false }: { mobile?: boolean;
                 actions={false}
                 onDelete={() => undefined}
                 onMove={() => undefined}
-                onSelect={() => newChat(group.id)}
+                onSelect={() => {
+                  setView('chat')
+                  newChat(group.id)
+                }}
               />
             ) : null}
             {renderContainer(group.id, depth)}
@@ -1236,6 +1251,7 @@ export const Sider = ({ mobile = false, collapsed = false }: { mobile?: boolean;
         type="button"
         className={styles.newChat}
         onClick={() => {
+          setView('chat')
           newChat()
           closeMobileSider()
         }}
@@ -1246,18 +1262,27 @@ export const Sider = ({ mobile = false, collapsed = false }: { mobile?: boolean;
         {t('newChat')}
       </button>
       <div className={styles.featureList}>
-        <button type="button" className={styles.featureItem}>
-          <span className={styles.featureIcon}>
-            <IconPluginOutline16 />
-          </span>
-          <span className={styles.featureLabel}>{t('sidebarFeatureOne')}</span>
-        </button>
-        <button type="button" className={styles.featureItem}>
-          <span className={styles.featureIcon}>
-            <IconGridOutline16 />
-          </span>
-          <span className={styles.featureLabel}>{t('sidebarFeatureMore')}</span>
-        </button>
+        {(
+          [
+            { id: 'ollama', icon: <IconCpuOutline16 />, label: t('navOllama') },
+            { id: 'users', icon: <IconUsersOutline16 />, label: t('navUsers') },
+            { id: 'stats', icon: <IconChartOutline16 />, label: t('navStats') },
+            { id: 'backend', icon: <IconTerminalOutline16 />, label: t('navBackend') },
+          ] as const
+        ).map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className={clsx(styles.featureItem, view === item.id && styles.featureItemActive)}
+            onClick={() => {
+              setView(item.id)
+              closeMobileSider()
+            }}
+          >
+            <span className={styles.featureIcon}>{item.icon}</span>
+            <span className={styles.featureLabel}>{item.label}</span>
+          </button>
+        ))}
       </div>
       <div className={styles.sessionArea}>
         <div className={clsx(styles.areaHeader, searchOpen && styles.areaHeaderSearching)}>
@@ -1391,6 +1416,60 @@ export const Sider = ({ mobile = false, collapsed = false }: { mobile?: boolean;
         </div>
       </div>
       <div className={styles.bottom}>
+        <div className={styles.userSwitchWrap}>
+          <button
+            type="button"
+            className={styles.userSwitch}
+            aria-haspopup="menu"
+            aria-expanded={userPopOpen}
+            title={t('usersSwitch')}
+            onClick={() => setUserPopOpen((open) => !open)}
+          >
+            <span className={styles.userAvatar} aria-hidden="true">
+              {Array.from(activeUser?.name ?? '默')[0] ?? '默'}
+            </span>
+            <span className={styles.userName}>{activeUser?.name ?? t('usersDefaultName')}</span>
+            <span className={styles.userChevron}>
+              <IconChevronDownOutline14 />
+            </span>
+          </button>
+          {userPopOpen ? (
+            <>
+              <div className={styles.userPopMask} onClick={() => setUserPopOpen(false)} />
+              <div className={styles.userPop} role="menu">
+                <div className={styles.userPopTitle}>{t('usersPopTitle')}</div>
+                {users.map((user) => (
+                  <button
+                    key={user.id}
+                    type="button"
+                    role="menuitem"
+                    className={clsx(styles.userPopItem, user.id === activeUserId && styles.userPopItemActive)}
+                    onClick={() => {
+                      setUserPopOpen(false)
+                      if (user.id !== activeUserId) {
+                        void activateUser(user.id)
+                      }
+                    }}
+                  >
+                    <span className={styles.userAvatar} aria-hidden="true">
+                      {Array.from(user.name)[0] ?? '?'}
+                    </span>
+                    <span className={styles.userName}>{user.name}</span>
+                    {user.id === activeUserId ? (
+                      <span className={styles.userPopCheck}>
+                        <IconCheckOutline16 />
+                      </span>
+                    ) : (
+                      <span className={styles.userPopCount}>
+                        {t('usersPopSessions', { count: user.sessionCount ?? 0 })}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            </>
+          ) : null}
+        </div>
         <button type="button" className={styles.settings} onClick={() => openSettings('general')}>
           <span className={styles.settingsIcon}>
             <IconSettingsOutline16 />
