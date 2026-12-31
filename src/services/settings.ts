@@ -3,13 +3,10 @@ import type { ChatModel, ReasoningEffort } from './api/types.js'
 import type { TtsVoice } from './api/speech.js'
 import { normalizeLocation, type UserLocation } from './location.js'
 import {
-  BRAND_COLORS,
   BRAND_ICONS,
   BRAND_TEXT_LIMIT,
-  DEFAULT_BRAND_COLOR,
   DEFAULT_BRAND_ICON,
   DEFAULT_BRAND_TEXT,
-  type BrandColorId,
   type BrandIcon,
 } from '../app/brand.js'
 
@@ -28,6 +25,18 @@ const THEME_PREFERENCES: readonly ThemePreference[] = [
 
 /** 刷新页面时自定义分组的展开策略。 */
 export type GroupCollapseMode = 'expanded' | 'collapsed' | 'remember'
+
+/** 界面字体选项；default 跟随当前主题自带字体。 */
+export type FontFamilyPreference = 'default' | 'lxgw' | 'stkaiti' | 'yahei'
+
+const FONT_FAMILIES: readonly FontFamilyPreference[] = ['default', 'lxgw', 'stkaiti', 'yahei']
+
+export const FONT_FAMILY_STACKS: Record<FontFamilyPreference, string | null> = {
+  default: null,
+  lxgw: "'LXGW WenKai', 'LXGW WenKai Screen', '霞鹜文楷', 'KaiTi', '楷体', 'STKaiti', serif",
+  stkaiti: "'STKaiti', '华文楷体', 'Kaiti SC', 'KaiTi', '楷体', serif",
+  yahei: "'Microsoft YaHei', '微软雅黑', 'PingFang SC', 'Hiragino Sans GB', sans-serif",
+}
 
 const GROUP_COLLAPSE_MODES: readonly GroupCollapseMode[] = ['expanded', 'collapsed', 'remember']
 
@@ -57,7 +66,7 @@ type Settings = {
   collapsedGroupIds: string[]
   brandIcon: BrandIcon
   brandText: string
-  brandColor: BrandColorId
+  fontFamily: FontFamilyPreference
 }
 
 const KEYS = {
@@ -83,7 +92,7 @@ const KEYS = {
   collapsedGroupIds: 'chat-demo:collapsed-group-ids',
   brandIcon: 'chat-demo:brand-icon',
   brandText: 'chat-demo:brand-text',
-  brandColor: 'chat-demo:brand-color',
+  fontFamily: 'chat-demo:font-family',
 } as const
 
 const read = (key: string) => {
@@ -221,8 +230,8 @@ const initialBrandIcon = (): BrandIcon =>
 const initialBrandText = (): string =>
   (read(KEYS.brandText) ?? DEFAULT_BRAND_TEXT).slice(0, BRAND_TEXT_LIMIT)
 
-const initialBrandColor = (): BrandColorId =>
-  BRAND_COLORS.find((color) => color.id === read(KEYS.brandColor))?.id ?? DEFAULT_BRAND_COLOR
+const initialFontFamily = (): FontFamilyPreference =>
+  FONT_FAMILIES.find((font) => font === read(KEYS.fontFamily)) ?? 'default'
 
 export const useSettings = create<Settings>(() => ({
   apiKey: read(KEYS.apiKey),
@@ -245,7 +254,7 @@ export const useSettings = create<Settings>(() => ({
   collapsedGroupIds: initialCollapsedGroupIds(),
   brandIcon: initialBrandIcon(),
   brandText: initialBrandText(),
-  brandColor: initialBrandColor(),
+  fontFamily: initialFontFamily(),
 }))
 
 export const setLocale = (locale: Locale) => {
@@ -385,10 +394,10 @@ export const setBrandText = (brandText: string) => {
   useSettings.setState({ brandText: next })
 }
 
-export const setBrandColor = (brandColor: BrandColorId) => {
-  if (!BRAND_COLORS.some((color) => color.id === brandColor)) {
+export const setFontFamily = (fontFamily: FontFamilyPreference) => {
+  if (!FONT_FAMILIES.includes(fontFamily)) {
     return
   }
-  write(KEYS.brandColor, brandColor)
-  useSettings.setState({ brandColor })
+  write(KEYS.fontFamily, fontFamily)
+  useSettings.setState({ fontFamily })
 }

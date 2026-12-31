@@ -15,14 +15,7 @@ import {
 } from '../base/icons.js'
 import { ElegantCat } from '../base/PixelCat.js'
 import { BrandMark } from '../base/BrandMark.js'
-import {
-  BRAND_COLORS,
-  BRAND_ICONS,
-  BRAND_TEXT_LIMIT,
-  brandColorValue,
-  type BrandColorId,
-  type BrandIcon,
-} from '../../app/brand.js'
+import { BRAND_ICONS, BRAND_TEXT_LIMIT, type BrandIcon } from '../../app/brand.js'
 import {
   BackupError,
   clearHistory,
@@ -36,8 +29,8 @@ import { useChatStore } from '../../services/chat/store.js'
 import { regionCodes, getRegionName, provinces } from '../../services/location.js'
 import {
   isChineseBrowser,
-  setBrandColor,
   setBrandIcon,
+  setFontFamily,
   setBrandText,
   setGroupCollapseMode,
   setLocale,
@@ -48,6 +41,7 @@ import {
   setThemePreference,
   setTtsVoice,
   useSettings,
+  type FontFamilyPreference,
   type ThemePreference,
 } from '../../services/settings.js'
 import { useTranslate, type TranslationKey, type TranslationMessage } from '../../i18n/index.js'
@@ -492,32 +486,20 @@ const SettingCell = ({
 /** 界面设置：会话列表信息与右侧问答大纲。 */
 const BRAND_ICON_LABELS: Record<BrandIcon, TranslationKey> = {
   cat: 'brandIconCat',
-  rocket: 'brandIconRocket',
-  leaf: 'brandIconLeaf',
-  star: 'brandIconStar',
-  moon: 'brandIconMoon',
-  flame: 'brandIconFlame',
-  orbit: 'brandIconOrbit',
-  cube: 'brandIconCube',
-}
-
-const BRAND_COLOR_LABELS: Record<BrandColorId, TranslationKey> = {
-  auto: 'brandColorAuto',
-  ink: 'brandColorInk',
-  terracotta: 'brandColorTerracotta',
-  sage: 'brandColorSage',
-  ocean: 'brandColorOcean',
-  violet: 'brandColorViolet',
-  rose: 'brandColorRose',
-  amber: 'brandColorAmber',
-  slate: 'brandColorSlate',
+  apple: 'brandIconApple',
+  orange: 'brandIconOrange',
+  banana: 'brandIconBanana',
+  avocado: 'brandIconAvocado',
+  blueberry: 'brandIconBlueberry',
+  grape: 'brandIconGrape',
+  peach: 'brandIconPeach',
 }
 
 const InterfaceSettings = () => {
   const t = useTranslate()
   const brandIcon = useSettings((state) => state.brandIcon)
   const brandText = useSettings((state) => state.brandText)
-  const brandColor = useSettings((state) => state.brandColor)
+  const fontFamily = useSettings((state) => state.fontFamily)
   const outlineEnabled = useSettings((state) => state.outlineEnabled)
   const outlineDefaultCollapsed = useSettings((state) => state.outlineDefaultCollapsed)
   const sessionInfoVisible = useSettings((state) => state.sessionInfoVisible)
@@ -538,7 +520,6 @@ const InterfaceSettings = () => {
                   key={icon}
                   type="button"
                   className={clsx(styles.brandIconButton, selected && styles.brandIconSelected)}
-                  style={selected ? { color: brandColorValue(brandColor) } : undefined}
                   aria-label={t(BRAND_ICON_LABELS[icon])}
                   aria-pressed={selected}
                   title={t(BRAND_ICON_LABELS[icon])}
@@ -567,31 +548,22 @@ const InterfaceSettings = () => {
         }
       />
       <SettingCell
-        label={t('brandColorLabel')}
-        description={t('brandColorDescription')}
+        label={t('settingsFontFamily')}
+        description={t('settingsFontFamilyDescription')}
         status={null}
         action={
-          <div className={styles.brandColorGrid}>
-            {BRAND_COLORS.map((color) => {
-              const selected = brandColor === color.id
-              return (
-                <button
-                  key={color.id}
-                  type="button"
-                  className={clsx(styles.brandColorButton, selected && styles.brandColorSelected)}
-                  aria-label={t(BRAND_COLOR_LABELS[color.id])}
-                  aria-pressed={selected}
-                  title={t(BRAND_COLOR_LABELS[color.id])}
-                  onClick={() => setBrandColor(color.id)}
-                >
-                  <span
-                    className={styles.brandColorSwatch}
-                    style={{ backgroundColor: color.value }}
-                  />
-                </button>
-              )
-            })}
-          </div>
+          <Select
+            ariaLabel={t('settingsFontFamily')}
+            className={styles.interfaceSelect}
+            value={fontFamily}
+            options={[
+              { value: 'default', label: t('fontFamilyDefault') },
+              { value: 'lxgw', label: t('fontFamilyLxgw') },
+              { value: 'stkaiti', label: t('fontFamilyStkaiti') },
+              { value: 'yahei', label: t('fontFamilyYahei') },
+            ]}
+            onChange={(value) => setFontFamily(value as FontFamilyPreference)}
+          />
         }
       />
       <SettingCell

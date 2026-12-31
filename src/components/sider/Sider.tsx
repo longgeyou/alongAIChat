@@ -36,7 +36,6 @@ import {
   NewChatIcon,
 } from '../base/icons.js'
 import { BrandMark } from '../base/BrandMark.js'
-import { brandColorValue } from '../../app/brand.js'
 import {
   SIDER_WIDTH_MAX,
   SIDER_WIDTH_MIN,
@@ -208,7 +207,6 @@ export const Sider = ({ mobile = false, collapsed = false }: { mobile?: boolean;
   const locale = useSettings((state) => state.locale)
   const brandIcon = useSettings((state) => state.brandIcon)
   const brandText = useSettings((state) => state.brandText)
-  const brandColor = useSettings((state) => state.brandColor)
   const siderWidth = useSettings((state) => state.siderWidth)
   const brandTitle = brandText.trim() || t('appName')
   const [collapsedOverrides, setCollapsedOverrides] = useState<Record<string, boolean>>({})
@@ -1222,7 +1220,7 @@ export const Sider = ({ mobile = false, collapsed = false }: { mobile?: boolean;
         aria-hidden={!mobile && collapsed ? true : undefined}
       >
       <div className={styles.top}>
-        <div className={styles.appName} style={{ color: brandColorValue(brandColor) }}>
+        <div className={styles.appName}>
           <BrandMark icon={brandIcon} size={22} />
           <span className={styles.appNameText}>{brandTitle}</span>
         </div>

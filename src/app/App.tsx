@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { useTranslate } from '../i18n/index.js'
-import { useSettings } from '../services/settings.js'
+import { FONT_FAMILY_STACKS, useSettings } from '../services/settings.js'
 import { useIsMobile, useMobileViewport, usePreventPageScroll } from './viewport.js'
 import {
   bindChatPersistence,
@@ -22,7 +22,7 @@ import { onUploadNotice } from '../services/attachments.js'
 import { Button } from '../components/base/Button.js'
 import { stopReadAloud } from '../services/speech/readAloud.js'
 import { BrandMark } from '../components/base/BrandMark.js'
-import { brandColorValue } from './brand.js'
+import { applyBrandThemeColor, useTheme } from './theme.js'
 import { CollapsedSider } from '../components/sider/CollapsedSider.js'
 import { closeMobileSider } from '../components/sider/mobileSiderState.js'
 import { MobileSider, Sider } from '../components/sider/Sider.js'
@@ -34,8 +34,8 @@ export const App = () => {
   const locale = useSettings((state) => state.locale)
   const brandText = useSettings((state) => state.brandText)
   const brandIcon = useSettings((state) => state.brandIcon)
-  const brandColor = useSettings((state) => state.brandColor)
-  const themePreference = useSettings((state) => state.themePreference)
+  const theme = useTheme()
+  const fontFamily = useSettings((state) => state.fontFamily)
   // 移动端侧边栏以独立抽屉管理开合状态
   const siderCollapsed = useSettings((state) => state.siderCollapsed) && !isMobile
   const ready = useChatStore((state) => state.ready)
@@ -62,7 +62,22 @@ export const App = () => {
     document.documentElement.lang = locale
   }, [locale])
 
-  // 浏览器标签页与侧边栏标题保持一致：文字用品牌标题，图标用品牌图标与颜色。
+  // 选中的图标主体颜色决定界面主题色。
+  useEffect(() => {
+    applyBrandThemeColor(brandIcon, theme === 'dark')
+  }, [brandIcon, theme])
+
+  // 界面字体：默认跟随主题，其余选项覆盖全局字体变量。
+  useEffect(() => {
+    const stack = FONT_FAMILY_STACKS[fontFamily]
+    if (stack) {
+      document.body.style.setProperty('--dsw-font-family', stack)
+    } else {
+      document.body.style.removeProperty('--dsw-font-family')
+    }
+  }, [fontFamily])
+
+  // 浏览器标签页与标题保持一致：文字用品牌标题，图标用品牌图标与主题色。
   useEffect(() => {
     document.title = brandText.trim() || t('appName')
     const source = document.querySelector<SVGSVGElement>('[data-brand-favicon] svg')
@@ -77,11 +92,7 @@ export const App = () => {
     clone.setAttribute('width', '64')
     clone.setAttribute('height', '64')
     const computed = getComputedStyle(document.body)
-    const colorValue = brandColorValue(brandColor)
-    const variable = /^var\((--[^)]+)\)$/.exec(colorValue)
-    const resolvedColor = variable
-      ? computed.getPropertyValue(variable[1]).trim() || '#b85c38'
-      : colorValue
+    const resolvedColor = computed.getPropertyValue('--dsw-alias-brand-primary').trim() || '#4f6ef7'
     let markup = new XMLSerializer().serializeToString(clone)
     markup = markup.replace(
       /var\((--[^),]+)(?:,\s*([^)]+))?\)/g,
@@ -91,7 +102,7 @@ export const App = () => {
     markup = markup.replace(/currentColor/g, resolvedColor)
     link.type = 'image/svg+xml'
     link.href = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(markup)}`
-  }, [brandText, brandIcon, brandColor, themePreference, t])
+  }, [brandText, brandIcon, theme, t])
 
   // 文件数、存储空间达到上限时，附件上只显示「上传失败」，原因用 toast 说明
   useEffect(() => onUploadNotice(showToast), [])
