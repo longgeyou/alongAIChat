@@ -101,10 +101,9 @@ def config_project_candidates(config: dict) -> list[Path]:
         exe_dir = Path(sys.executable).resolve().parent
         candidates.extend([exe_dir, exe_dir.parent, Path.cwd()])
     else:
-        candidates.append(Path(__file__).resolve().parent)
-    # 常见工作目录，方便从桌面直接启动时也能找到工程
-    for drive in ("D:", "C:", "E:"):
-        candidates.append(Path(drive) / "proSpace" / "chat" / "chat" / "chat-demo-main")
+        # 源码方式运行：从 scripts/ 及其上一级（工程根）查找
+        script_dir = Path(__file__).resolve().parent
+        candidates.extend([script_dir, script_dir.parent, Path.cwd()])
     result: list[Path] = []
     seen: set[str] = set()
     for item in candidates:
@@ -126,7 +125,7 @@ def resolve_project_dir(config: dict, root: tk.Misc | None = None, allow_prompt:
         initial = Path.cwd()
         selected = filedialog.askdirectory(
             parent=root,
-            title="请选择 chat-demo-main 项目目录（包含 main.py）",
+            title="请选择项目目录（包含 main.py）",
             initialdir=str(initial),
         )
         if selected:

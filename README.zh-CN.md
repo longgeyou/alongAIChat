@@ -1,75 +1,133 @@
-# chat-demo
+# alongAIChat
 
 [English](README.md) | 简体中文
 
-基于 DeepSeek API 的静态聊天示例。无需应用后端，浏览器直接请求配置的 API 服务。
+本地优先的 AI 聊天工作台：同时接入 **DeepSeek 云端 API** 与 **Ollama 本地模型**，自带 FastAPI + SQLite 后端、多用户空间、四个管理页面，以及 Windows 桌面后端管理器。
 
-点击 [在线体验](https://deepseek-ai.github.io/chat-demo/) 即可使用，也可以前往 [Releases](https://github.com/deepseek-ai/deepseek-chat-demo/releases) 下载压缩包，解压后双击 `index.html` 在本地使用，无需安装或构建。首次使用时，请在设置中填写 API Key。
+> 界面基于 [deepseek-ai/chat-demo](https://github.com/deepseek-ai/deepseek-chat-demo)（MIT）重构，已整体改造为前后端一体、数据落本地数据库的完整应用。数据保存在本机 `data/` 目录，浏览器不再作为存储。
 
-## 运行
+## 功能概览
 
-准备 Node.js 22.12+ 和 pnpm：
+- **会话与左侧栏**：分组（最多 3 层）、多选批量删除 / 归档 / 导出 ZIP（保留目录结构）、拖拽排序、搜索、归档淡化、会话导出（Markdown 文本 ZIP）。
+- **输入区**：模型与参数菜单（DeepSeek：模型 / 推理等级 / 最大输出 / 温度；Ollama：本地模型 / 思考开关）、语音输入、附件上传；输入框下方四个统计入口：会话统计、Token 用量、上下文已用（动态圆环，本地模型跟随其上下文设定）、计费统计（本地模型不计费也不统计 token）。
+- **回答区**：流式输出、思考过程自动收起、消息分支与重答、代码高亮 / KaTeX 公式 / Mermaid 图表；每条回答底部有用量、费用、耗时。
+- **两个模型来源（配置互相独立）**：
+  - **DeepSeek**：走官方 Anthropic 兼容协议，由后端代理转发，API Key 加密保存在后端，不再下发到浏览器。
+  - **Ollama**：使用原生 API（`/api/chat`、`/api/tags`、`/api/ps`、`/api/show` 等），支持本地启动 / 关闭 Ollama 服务、模型启动 / 重启 / 卸载、按模型的上下文大小（1k–256k）与保持连接时间（`10m/1h/永久`）设定、与「用于对话」联动。
+- **Ollama 文件读取工具**：本地模型可读取上传的 `txt`、`pdf`、`docx` 与图片（支持视觉的模型直接看图；支持 tools 的模型自动走 `read_file` 工具调用，否则回退为内容预注入）。在【Ollama 本地】页面用按钮开启 / 关闭。
+- **四个管理页面**（侧栏功能区入口）：Ollama 本地、用户管理、统计、后端管理（状态 / 配置 / 日志 / 备份下载）。
+- **多用户空间**：无密码无登录，仅做本地空间隔离；切换用户后会话、分组、附件、设置各自独立。
+- **主题与外观**：浅色 / 深色 / 像素 / 赛博 / 系统主题；主题色由图标（优雅猫 + 水果）主体色动态生成；字体可选默认 / 霞鹜文楷 / 华文楷体 / 微软雅黑；中英文界面。
+- **Windows 桌面管理器**：托盘常驻，一键启动 / 关闭本地服务器、设置端口、选择用户跳转浏览器。
 
-```sh
-git clone https://github.com/deepseek-ai/chat-demo.git
-cd chat-demo
-pnpm install
-pnpm dev
-```
-
-打开 http://localhost:8090 。
-
-生成静态产物：
-
-```sh
-pnpm build
-```
-
-产物位于 `dist/`，可部署到静态服务器，也可直接打开 `dist/index.html`。直接打开时，浏览器和 API 服务需允许 `file://` 页面的存储与跨域请求。
-
-## 功能
-
-- 多会话、自动标题、重命名与删除；编辑提问、重新生成和切换消息分支。
-- 流式回答、深度思考、智能搜索、链接阅读与来源引用；支持停止和符合条件的继续生成。
-- 附件上传、粘贴与拖拽，语音输入和回复朗读；移动端录音时输入框首行显示实时频谱。
-- Markdown、代码高亮、KaTeX 公式和 Mermaid 图表。
-- 简体中文与英文、浅色与深色主题、移动端布局、位置设置、历史导入导出。
-
-## 数据
-
-API Key 和设置保存在浏览器 localStorage，会话及附件原件保存在 IndexedDB，本地数据按浏览器用户配置和站点源（origin）隔离。发送对话、上传附件和使用语音功能时，相应内容会提交给配置的 API 服务。
-
-设置中的历史导入导出使用 ZIP 格式。导入会在确认并校验成功后替换全部本地会话和附件；导出包含会话与本地可用的图片原件，不包含 API Key、设置或非图片附件原件。格式与保留范围见[历史导入导出](src/services/chat/history/README.md)。
-
-设置 → 数据管理 → 删除所有对话，会在确认后清空全部本地会话、附件原件和未发送的草稿，停止正在生成的回复并回到新对话。API Key 和其他设置保留，已上传到 API 服务的文件不受影响。
-
-## 开发
-
-| 命令          | 用途                |
-| ------------- | ------------------- |
-| `pnpm dev`    | 启动开发服务器      |
-| `pnpm build`  | 构建到 `dist/`      |
-| `pnpm type`   | TypeScript 类型检查 |
-| `pnpm lint`   | oxlint 检查         |
-| `pnpm format` | oxfmt 格式化        |
-
-[rspack.config.ts](rspack.config.ts) 默认连接 `https://api.deepseek.com`。`createConfig({ apiOrigin, devServer })` 支持自定义 API 地址和开发服务器代理。
-
-聊天默认使用 `deepseek-flash`，通过 Anthropic 兼容的 Messages / Files API 通信；语音使用 ASR / TTS 接口。请求使用搜索、链接阅读、标题和 `latest_reminder` 等扩展，接入服务需支持相应能力。附件实际支持的格式以服务端校验为准。
+## 目录结构
 
 ```text
-src/
-  app/                 应用布局、主题与全局样式
-  components/          聊天、设置、Markdown 等界面组件
-  i18n/                中英文文案
-  services/
-    api/               API 请求、SSE 与协议类型
-    chat/              会话、消息分支、本地存储与历史导入导出
-    markdown/          Markdown 解析、代码高亮与图表
-    speech/            录音与朗读
-  utils/               通用工具
+main.py                 # 后端入口（FastAPI，托管 dist/）
+backend/                # Python 后端：SQLite 数据层、DeepSeek 代理、Ollama 适配、文件读取、统计、系统管理
+src/                    # 前端源码（React + TypeScript + rspack，CSS Modules + 主题变量）
+scripts/                # 桌面后端管理器 launcher.py 与图标资源
+docs/                   # 设计稿与说明文档
+tests/                  # 后端冒烟测试（pytest）
+开启服务器.bat          # Windows 双击启动脚本（首次运行自动安装 Python 依赖）
 ```
+
+以下内容不入版本库（见 `.gitignore`）：`data/`（SQLite 数据库、附件、密钥、备份）、`logs/`、`dist/`、`node_modules/`、`后端管理器.exe`。
+
+## 快速开始
+
+环境要求：Windows（主要支持）、Python 3.11+、Node.js 22+、pnpm（仅构建前端时需要）。如需本地模型，另需安装 [Ollama](https://ollama.com)。
+
+```sh
+# 1. 构建前端
+pnpm install
+pnpm build
+
+# 2. 安装后端依赖
+pip install -r requirements.txt
+
+# 3. 启动本地服务（默认 http://127.0.0.1:8000，自动打开浏览器）
+python main.py
+```
+
+Windows 下也可以直接双击 `开启服务器.bat`（首次会自动安装依赖）。
+
+启动后：
+- **DeepSeek 云端**：在设置中填入 API Key（Key 只保存到后端并加密）。
+- **Ollama 本地**：确保本机已安装并启动 Ollama，在侧栏【Ollama 本地】页确认连接、加载模型并设置参数，然后在输入区模型菜单切换到本地模型。
+
+### 开发模式
+
+```sh
+python main.py --no-browser        # 终端 1：后端 http://127.0.0.1:8000
+pnpm dev                           # 终端 2：前端开发服务（热更新，接口指向后端）
+```
+
+常用命令：
+
+| 命令 | 说明 |
+| --- | --- |
+| `pnpm dev` | 前端开发服务 |
+| `pnpm build` | 构建前端到 `dist/` |
+| `pnpm type` | TypeScript 类型检查 |
+| `pnpm lint` | oxlint 检查 |
+| `pnpm format` | oxfmt 格式化 |
+| `python main.py` | 启动本地后端并托管前端 |
+| `python main.py -p 8010 --no-browser` | 指定端口、不自动打开浏览器 |
+| `python -m pytest tests -q` | 运行后端冒烟测试 |
+
+## 桌面管理器（Windows）
+
+源码在 `scripts/launcher.py`（tkinter 界面 + pystray 托盘），用 PyInstaller 打包为单文件 exe：
+
+```sh
+cd scripts
+pip install pyinstaller pystray pillow
+pyinstaller --noconfirm --clean --onefile --windowed --name "后端管理器" ^
+  --icon "launcher_assets/launcher.ico" ^
+  --distpath "dist" --workpath "build" --specpath "build" ^
+  --add-data "launcher_assets/launcher.ico;launcher_assets" ^
+  --add-data "launcher_assets/launcher.png;launcher_assets" ^
+  --hidden-import "pystray._win32" launcher.py
+```
+
+把 `scripts/dist/后端管理器.exe` 放到项目根目录或桌面即可双击使用（exe 约 32MB，不随仓库分发，可到 Releases 下载）。
+
+- 功能：启动本地服务器、关闭服务器、选择用户并跳转到浏览器、设置服务器端口（默认 `8000`）。
+- 关闭窗口不会退出，程序驻留右下角系统托盘；托盘菜单可显示窗口、启停服务器、跳转浏览器、退出。
+- 管理器配置保存在 `%APPDATA%\bosimaoyou-launcher\config.json`；首次启动会自动探测工程目录，找不到时会让你手动选择一次（包含 `main.py` 的目录）。
+
+## 数据与安全
+
+- 会话、分组、附件、用量日志与设置全部保存在后端 SQLite（`data/local_ai.db` + `data/files/`）；`CHAT_DEMO_DATA_DIR` 可指定其他数据目录。首次启动会自动把旧版浏览器（localStorage / IndexedDB）中的数据迁移到默认用户。
+- DeepSeek API Key 由后端使用本机密钥（`data/secret.key`）加密存储，接口只返回掩码；Ollama 配置与模型参数设定同样保存在数据库。
+- 服务默认监听 `127.0.0.1`，**没有登录与密码**（单人本地使用，多用户只用于数据隔离），请不要直接暴露到公网。
+- `data/` 与 `logs/` 已被忽略，切勿提交真实会话数据与密钥文件。
+
+### 环境变量
+
+| 变量 | 说明 | 默认值 |
+| --- | --- | --- |
+| `CHAT_DEMO_HOST` | 后端监听地址 | `127.0.0.1` |
+| `CHAT_DEMO_PORT` | 后端监听端口 | `8000` |
+| `CHAT_DEMO_DATA_DIR` | 数据目录（数据库 / 附件 / 密钥 / 备份） | `<项目根>/data` |
+| `CHAT_DEMO_DEEPSEEK_BASE_URL` | DeepSeek API 地址 | `https://api.deepseek.com` |
+| `CHAT_DEMO_OLLAMA_BASE_URL` | Ollama 服务地址 | `http://127.0.0.1:11434` |
+
+## 持续集成
+
+`.github/workflows/ci.yml` 在推送到 `main` 或提交 PR 时运行：
+
+- 前端：`pnpm install --frozen-lockfile` + `pnpm type` + `pnpm lint` + `pnpm build`；
+- 后端：安装 `requirements.txt` 后执行 `python -m pytest tests -q`。
+
+## 已知限制与后续计划
+
+- 定位为本地单机使用，暂不支持外网服务器 / 多端同步。
+- Ollama 本地模型暂只支持文件读取工具，联网搜索尚未实现。
+- 桌面管理器仅支持 Windows；Ollama 本地启动 / 关闭依赖本机 `ollama` 命令与本机地址。
+- 上下文用量统计基于模型报告的实际 token；总用时 / TTFT / TPS 只统计已结束且有有效用量的回复（本地模型优先使用 Ollama 的 `eval_duration`）。
 
 ## 许可证
 
-[MIT](LICENSE)。构建会将许可证复制到 `dist/LICENSE`，分发时请一并保留；第三方依赖遵循各自的许可证。
+[MIT](LICENSE)。界面与部分代码源自 [deepseek-ai/chat-demo](https://github.com/deepseek-ai/deepseek-chat-demo)，保留其原始版权声明。

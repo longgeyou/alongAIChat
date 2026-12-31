@@ -1,7 +1,7 @@
 {
-  "name": "chat-demo",
-  "version": "0.1.4",
-  "description": "基于 DeepSeek API 的静态聊天示例。",
+  "name": "along-ai-chat",
+  "version": "0.2.0",
+  "description": "本地优先的 AI 聊天工作台：DeepSeek 云端 + Ollama 本地模型，FastAPI + SQLite 后端与桌面管理器。",
   "license": "MIT",
   "private": true,
   "type": "module",
