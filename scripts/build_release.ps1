@@ -8,6 +8,26 @@ $ErrorActionPreference = "Continue"
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location $Root
 
+# 双击 / 普通 cmd 启动时 PATH 可能没有 pnpm，自动尝试常见安装位置（WorkBuddy 自带 node、npm 全局目录、系统 Node）
+if (-not (Get-Command pnpm -ErrorAction SilentlyContinue)) {
+    $pnpmDirs = @()
+    if ($env:APPDATA) { $pnpmDirs += (Join-Path $env:APPDATA "npm") }
+    if ($env:ProgramFiles) { $pnpmDirs += (Join-Path $env:ProgramFiles "nodejs") }
+    $wbNodeRoot = Join-Path $env:USERPROFILE ".workbuddy/binaries/node/versions"
+    if (Test-Path $wbNodeRoot) {
+        $pnpmDirs += Get-ChildItem $wbNodeRoot -Directory -ErrorAction SilentlyContinue |
+            Sort-Object Name -Descending |
+            ForEach-Object { $_.FullName }
+    }
+    foreach ($dir in $pnpmDirs) {
+        if (Test-Path (Join-Path $dir "pnpm.cmd")) {
+            $env:PATH = "$dir;$env:PATH"
+            Write-Host "已自动加入 PATH：$dir"
+            break
+        }
+    }
+}
+
 if (-not $Version) {
     $configText = Get-Content (Join-Path $Root "backend/config.py") -Raw
     if ($configText -match 'APP_VERSION\s*=\s*"([^"]+)"') {
@@ -23,6 +43,9 @@ $ReleaseDir = Join-Path $ReleaseRoot $PackageName
 Write-Host "== alongAIChat 发布打包 v$Version =="
 
 if (-not $SkipFrontend) {
+    if (-not (Get-Command pnpm -ErrorAction SilentlyContinue)) {
+        throw "未找到 pnpm：请安装 Node.js 与 pnpm，也可先手动构建前端后加 -SkipFrontend"
+    }
     Write-Host "[1/4] 构建前端..."
     pnpm install --frozen-lockfile
     if ($LASTEXITCODE -ne 0) { throw "pnpm install 失败" }
