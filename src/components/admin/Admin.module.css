@@ -1610,3 +1610,104 @@
   line-height: 18px;
   color: var(--dsw-alias-brand-text);
 }
+
+/* ---------- Ollama：联网搜索限制与已安装模型视图 ---------- */
+.toolLimit {
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--brand-ink);
+}
+
+.viewBtn {
+  height: 32px;
+}
+
+.viewBtn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.viewMenu {
+  position: fixed;
+  z-index: 1100;
+  box-sizing: border-box;
+  min-width: 148px;
+  padding: 6px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 14px;
+  background-color: var(--dsw-specific-input-major);
+  box-shadow:
+    0 0 1px rgba(0, 0, 0, 0.12),
+    0 8px 28px rgba(0, 0, 0, 0.1);
+  color: var(--dsw-alias-label-primary);
+}
+
+.viewMenuItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.viewMenuItem:hover {
+  background-color: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.viewMenuItem svg {
+  width: 14px;
+  height: 14px;
+}
+
+.viewMenuItemActive {
+  background-color: var(--brand-soft);
+  color: var(--brand-ink);
+  font-weight: 600;
+}
+
+.limitOptions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.limitOption {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--dsw-alias-label-primary);
+  cursor: pointer;
+}
+
+.limitOption input[type='radio'] {
+  margin: 0;
+  accent-color: var(--dsw-alias-brand-primary);
+}
+
+.limitInput {
+  width: 64px;
+  height: 32px;
+  padding: 0 8px;
+  text-align: center;
+}
+
+.limitInput:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}

@@ -18,8 +18,8 @@ A local-first AI chat workbench that talks to both the **DeepSeek cloud API** an
 - **Four admin pages**: Ollama local, users, stats, backend (status / config / logs / backup download).
 - **Local user spaces**: no password or login, only data isolation; each user has separate sessions, groups, files and view settings.
 - **Themes**: light / dark / pixel / cyber / system; brand color derived from the chosen icon (elegant cat + 7 fruits); fonts: default / LXGW WenKai / STKaiti / Microsoft YaHei; Chinese and English UI.
-- **Windows desktop launcher**: tray-resident manager to start / restart / stop the server, pick a port, and open the browser as a chosen user.
-- **Users and LAN access**: default `admin` account (administrator, cannot be deleted); local `127.0.0.1` access needs no login; enable LAN access in Users (auto-detected interfaces, custom port) — LAN devices must sign in with username and password, members can only chat, admin pages are restricted to administrators.
+- **Windows desktop launcher**: tray-resident manager with two server panels — Local server and LAN server (start / stop / restart / open browser, editable address and port) — plus user selection before opening the browser.
+- **Users and LAN access**: default `admin` account (administrator, cannot be deleted); local `127.0.0.1` access needs no login; enable the LAN server from the desktop launcher — LAN devices must sign in with username and password (3-128 chars), members can only chat, admin pages are restricted to administrators.
 - **DeepSeek Model page**: standalone page to set the API key (encrypted in the database) and enable / disable cloud models.
 - **Data and attachment management**: export databases / packages (all or per user, ZIP or `.db`), import, and manage backups (download / delete / restore); attachment manager in Backend (per-user, single / batch / clear); multi-select chats can be exported as a database (ZIP or `.db`).
 - **Ollama web search**: built-in keyless search (Bing / DuckDuckGo scraping) with a `web_fetch` tool, toggled on the Ollama page; streaming timeouts and upstream errors now terminate replies instead of hanging.
@@ -105,13 +105,13 @@ pyinstaller --noconfirm --clean --onefile --windowed --name "后端管理器" ^
   --hidden-import "pystray._win32" launcher.py
 ```
 
-Copy `scripts/dist/后端管理器.exe` to the project root or Desktop (about 32 MB, excluded from git; grab it from Releases). Closing the window hides it to the system tray; the tray menu can show the window, start/stop the server, open the browser, or exit. Launcher config is stored in `%APPDATA%\bosimaoyou-launcher\config.json`.
+Copy `scripts/dist/后端管理器.exe` to the project root or Desktop (about 32 MB, excluded from git; grab it from Releases). Closing the window hides it to the system tray; the tray menu can show the window, start/stop the local or LAN server, or exit. The launcher has two panels — Local server (default `127.0.0.1:8000`) and LAN server (default `0.0.0.0:8000`) — each with start / stop / restart / open browser and editable host & port. Launcher config is stored in `%APPDATA%\bosimaoyou-launcher\config.json`.
 
 ## Data and security
 
 - Sessions, groups, attachments, usage logs and settings live in SQLite (`data/local_ai.db` + `data/files/`). Set `CHAT_DEMO_DATA_DIR` to relocate them. Legacy browser data (localStorage / IndexedDB) is migrated to the default user on first start.
 - The DeepSeek API key is encrypted with a local key (`data/secret.key`) and stored server-side; only a mask is ever returned. Ollama config and per-model settings are also stored in the database.
-- The server binds to `127.0.0.1` by default and has **no login or password** (single-user local app; multiple users only isolate data). Do not expose it to the public internet.
+- The server binds to `127.0.0.1` by default: local `127.0.0.1` access needs no login. Starting the LAN server binds `0.0.0.0`; LAN devices must sign in with username and password (scrypt-hashed), and members can only chat. Plain HTTP only — do not expose it to the public internet.
 - `data/` and `logs/` are git-ignored; never commit real conversations or key files.
 
 ### Environment variables

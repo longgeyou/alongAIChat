@@ -241,6 +241,8 @@ export type MessageStreamEvent =
       /** 本地 Ollama 透传的纯生成耗时（毫秒，来自 eval_duration） */
       generation_ms?: number
     }
+  | { type: 'local_tool_use'; id: string; name: string; detail: string }
+  | { type: 'local_tool_result'; id: string; ok: boolean }
   | { type: 'message_stop' }
   | { type: 'ping' }
 

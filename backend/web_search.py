@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import html as html_lib
 import re
+import time
 from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
@@ -19,6 +20,33 @@ DEFAULT_RESULTS = 5
 MAX_RESULTS = 8
 MAX_FETCH_CHARS = 8000
 MAX_PAGE_BYTES = 2_000_000
+SEARCH_CACHE_TTL = 300.0
+FETCH_CACHE_TTL = 600.0
+CACHE_MAX_ENTRIES = 128
+
+# 短时内存缓存：同一轮回答里模型常会重复搜索相近关键词或重复打开同一网页，
+# 缓存可避免重复外网请求，也能在 Bing / DuckDuckGo 偶发限流时兜底。
+_search_cache: dict[str, tuple[float, list[dict[str, str]]]] = {}
+_fetch_cache: dict[str, tuple[float, tuple[str, str]]] = {}
+
+
+def _cache_get(cache: dict[str, tuple[float, Any]], key: str, ttl: float) -> Any | None:
+    found = cache.get(key)
+    if found is None:
+        return None
+    expires_at, value = found
+    if expires_at <= time.monotonic():
+        cache.pop(key, None)
+        return None
+    return value
+
+
+def _cache_set(cache: dict[str, tuple[float, Any]], key: str, value: Any, ttl: float) -> None:
+    if len(cache) >= CACHE_MAX_ENTRIES:
+        # 简单地淘汰最早写入的若干条，避免缓存无限增长
+        for old_key in list(cache)[: CACHE_MAX_ENTRIES // 4]:
+            cache.pop(old_key, None)
+    cache[key] = (time.monotonic() + ttl, value)
 
 _WS = re.compile(r"\s+")
 _TAG = re.compile(r"<[^>]+>")
@@ -102,6 +130,10 @@ async def search_web(query: str, limit: int = DEFAULT_RESULTS) -> list[dict[str,
     except (TypeError, ValueError):
         count = DEFAULT_RESULTS
     limit = max(1, min(MAX_RESULTS, count))
+    cache_key = f"{text.lower()}::{limit}"
+    cached = _cache_get(_search_cache, cache_key, SEARCH_CACHE_TTL)
+    if cached is not None:
+        return [dict(item) for item in cached]
     headers = {
         "User-Agent": USER_AGENT,
         "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
@@ -113,22 +145,37 @@ async def search_web(query: str, limit: int = DEFAULT_RESULTS) -> list[dict[str,
         try:
             response = await client.get("https://www.bing.com/search", params={"q": text})
             if response.status_code < 400:
-                found = _parse_bing(response.text, limit)
+                found = _dedupe_results(_parse_bing(response.text, limit))
                 if found:
-                    return found
+                    _cache_set(_search_cache, cache_key, found, SEARCH_CACHE_TTL)
+                    return [dict(item) for item in found]
             errors.append(f"bing:{response.status_code}")
         except httpx.HTTPError as error:
             errors.append(f"bing:{type(error).__name__}")
         try:
             response = await client.get("https://html.duckduckgo.com/html/", params={"q": text})
             if response.status_code < 400:
-                found = _parse_ddg(response.text, limit)
+                found = _dedupe_results(_parse_ddg(response.text, limit))
                 if found:
-                    return found
+                    _cache_set(_search_cache, cache_key, found, SEARCH_CACHE_TTL)
+                    return [dict(item) for item in found]
             errors.append(f"ddg:{response.status_code}")
         except httpx.HTTPError as error:
             errors.append(f"ddg:{type(error).__name__}")
     raise RuntimeError("搜索服务无结果或暂不可用（" + "，".join(errors)[:200] + "）")
+
+
+def _dedupe_results(results: list[dict[str, str]]) -> list[dict[str, str]]:
+    """按链接去重，避免搜索引擎返回重复条目占用模型上下文。"""
+    seen: set[str] = set()
+    unique: list[dict[str, str]] = []
+    for item in results:
+        url = (item.get("url") or "").strip()
+        if not url or url in seen:
+            continue
+        seen.add(url)
+        unique.append(item)
+    return unique
 
 
 class _TextExtractor(HTMLParser):
@@ -209,6 +256,11 @@ async def fetch_page(url: str, max_chars: int = 4000) -> tuple[str, str]:
     parsed = urlparse(target)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise ValueError("仅支持 http 或 https 的网页地址")
+    limit = max(500, min(MAX_FETCH_CHARS, int(max_chars or 4000)))
+    cache_key = f"{target}::{limit}"
+    cached = _cache_get(_fetch_cache, cache_key, FETCH_CACHE_TTL)
+    if cached is not None:
+        return cached
     headers = {
         "User-Agent": USER_AGENT,
         "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
@@ -237,5 +289,6 @@ async def fetch_page(url: str, max_chars: int = 4000) -> tuple[str, str]:
     else:
         title = ""
         body = text.strip()
-    limit = max(500, min(MAX_FETCH_CHARS, int(max_chars or 4000)))
-    return title, body[:limit]
+    result = (title, body[:limit])
+    _cache_set(_fetch_cache, cache_key, result, FETCH_CACHE_TTL)
+    return result

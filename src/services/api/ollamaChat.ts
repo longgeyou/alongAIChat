@@ -22,6 +22,8 @@ export type OllamaChatRequest = {
   model: string
   messages: OllamaChatMessage[]
   think?: boolean
+  /** 本轮是否启用联网搜索工具（需在 Ollama 本地页面已开启联网搜索） */
+  webSearch?: boolean
   options?: Record<string, number>
 }
 

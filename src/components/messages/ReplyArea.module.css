@@ -299,6 +299,22 @@
   cursor: not-allowed;
 }
 
+.toolDetail {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 300px;
+  height: 20px;
+  margin-right: 4px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font: var(--dsw-font-xs-13);
+  line-height: 20px;
+  color: var(--dsw-alias-label-tertiary);
+  background: var(--dsw-alias-markdown-tag);
+}
+
 .chipIcon {
   display: flex;
   margin-right: 2px;

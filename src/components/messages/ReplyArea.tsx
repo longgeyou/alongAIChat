@@ -9,6 +9,7 @@ import {
   IconCheckedOutline14,
   IconCloseFill14,
   IconLinkOutline16,
+  IconPaperclipOutline16,
   IconRightUpOutline14,
   IconSearchOutline16,
   IconSearchWarningOutline16,
@@ -27,6 +28,7 @@ import {
   type SearchStep,
   type Source,
   type Step,
+  type ToolCallStep,
 } from '../../services/chat/view.js'
 import { Tooltip } from '../base/Tooltip.js'
 import { Markdown } from '../markdown/Markdown.js'
@@ -129,7 +131,7 @@ export const ReplyArea = memo(function ReplyArea({
 })
 
 const stepKey = (step: Step, index: number) =>
-  step.type === 'thinking' || step.type === 'text' || step.type === 'search'
+  step.type === 'thinking' || step.type === 'text' || step.type === 'search' || step.type === 'tool'
     ? step.key
     : `${step.type}-${index}`
 
@@ -182,6 +184,8 @@ const StepItem = ({
       return <FindRow step={step} isLast={isLast} />
     case 'read_link':
       return <ReadLinkRow step={step} isLast={isLast} />
+    case 'tool':
+      return <ToolCallRow step={step} isLast={isLast} />
     default:
       return null
   }
@@ -400,6 +404,43 @@ const FindRow = ({ step, isLast }: { step: FindStep; isLast: boolean }) => {
           ))}
         </>
       )}
+    </ToolRow>
+  )
+}
+
+/** 本地模型工具调用提示：如「调用工具「文件读取」· 报告.pdf」 */
+const ToolCallRow = ({ step, isLast }: { step: ToolCallStep; isLast: boolean }) => {
+  const t = useTranslate()
+  const running = step.status === 'wip'
+  const label =
+    step.name === 'read_file'
+      ? t('localToolReadFile')
+      : step.name === 'web_search'
+        ? t('localToolWebSearch')
+        : step.name === 'web_fetch'
+          ? t('localToolWebFetch')
+          : step.name
+  const icon =
+    step.name === 'read_file' ? (
+      <IconPaperclipOutline16 />
+    ) : step.name === 'web_search' ? (
+      <IconSearchOutline16 />
+    ) : (
+      <IconBrowseOutline16 />
+    )
+  return (
+    <ToolRow icon={icon} isLast={isLast}>
+      <span className={clsx(styles.intro, running && styles.shimmer)}>
+        {t('localToolCall', { tool: label })}
+      </span>
+      {step.detail ? (
+        <span className={styles.toolDetail} title={step.detail}>
+          <span className={styles.chipText}>{step.detail}</span>
+        </span>
+      ) : null}
+      {step.status === 'failed' ? (
+        <span className={styles.intro}>{t('localToolFailed')}</span>
+      ) : null}
     </ToolRow>
   )
 }

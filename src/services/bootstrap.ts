@@ -18,7 +18,7 @@ type BootstrapResponse = {
   groups: unknown[]
   sidebar: unknown
   deepseek: { configured: boolean; keyMasked: string; baseUrl: string; disabled?: boolean }
-  ollama: { baseUrl: string; keepAlive: string; disabled?: boolean; fileToolEnabled?: boolean }
+  ollama: { baseUrl: string; keepAlive: string; disabled?: boolean; fileToolEnabled?: boolean; webSearchEnabled?: boolean; webSearchLimit?: number }
   needsMigration: boolean
 }
 

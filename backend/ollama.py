@@ -248,12 +248,24 @@ async def put_config(request: Request) -> Any:
     web_search_enabled = (
         body.get("webSearchEnabled") if isinstance(body.get("webSearchEnabled"), bool) else None
     )
+    web_search_limit: int | None = None
+    raw_limit = body.get("webSearchLimit")
+    if raw_limit is not None:
+        if isinstance(raw_limit, bool) or not isinstance(raw_limit, int):
+            return _error("联网搜索次数限制需为整数（0 表示不限制）", 400)
+        if raw_limit < 0 or raw_limit > settings_store.MAX_OLLAMA_WEB_SEARCH_LIMIT:
+            return _error(
+                f"联网搜索次数限制需在 0-{settings_store.MAX_OLLAMA_WEB_SEARCH_LIMIT} 之间（0 表示不限制）",
+                400,
+            )
+        web_search_limit = raw_limit
     return settings_store.set_ollama_config(
         base_url=base_url,
         keep_alive=keep_alive,
         disabled=disabled,
         file_tool_enabled=file_tool_enabled,
         web_search_enabled=web_search_enabled,
+        web_search_limit=web_search_limit,
     )
 
 
@@ -271,6 +283,7 @@ async def overview() -> dict[str, Any]:
         "keepAlive": conf["keepAlive"],
         "fileToolEnabled": bool(conf.get("fileToolEnabled", True)),
         "webSearchEnabled": bool(conf.get("webSearchEnabled", False)),
+        "webSearchLimit": int(conf.get("webSearchLimit", settings_store.DEFAULT_OLLAMA_WEB_SEARCH_LIMIT)),
         "defaults": dict(settings_store.OLLAMA_DEFAULT_MODEL_SETTINGS),
         "error": None,
     }
@@ -581,7 +594,7 @@ async def put_model_settings(request: Request) -> Any:
     }
 
 
-MAX_TOOL_ROUNDS = 4
+MAX_TOOL_ROUNDS = 12
 DEFAULT_READ_CHARS = 4000
 MAX_READ_CHARS = 12000
 _CAPABILITY_TTL = 60.0
@@ -970,6 +983,31 @@ def _parse_tool_call(raw_call: dict[str, Any]) -> tuple[str, dict[str, Any]] | N
     return name, arguments
 
 
+def _tool_call_detail(tool_name: str, arguments: dict[str, Any], file_map: dict[str, dict[str, Any]]) -> str:
+    """提取用于前端展示的工具调用摘要（文件名 / 搜索词 / 网页地址）。"""
+    if tool_name == "read_file":
+        file_id = arguments.get("file_id") or arguments.get("fileId") or arguments.get("id")
+        if isinstance(file_id, str) and file_id:
+            info = file_map.get(file_id) or next(
+                (item for item in file_map.values() if item["name"] == file_id), None
+            )
+            return str(info["name"]) if info else file_id[:80]
+        return ""
+    if tool_name == "web_search":
+        query = arguments.get("query") or arguments.get("q")
+        return str(query).strip()[:120] if isinstance(query, str) else ""
+    if tool_name == "web_fetch":
+        url = arguments.get("url")
+        return str(url).strip()[:200] if isinstance(url, str) else ""
+    return ""
+
+
+def _tool_result_failed(result: str) -> bool:
+    return result.startswith(
+        ("未知", "缺少", "读取文件失败", "联网搜索失败", "打开网页失败", "web_search 缺少", "web_fetch 缺少", "已达到")
+    )
+
+
 @router.post("/chat")
 async def chat(request: Request) -> Any:
     body = await request.json()
@@ -987,6 +1025,11 @@ async def chat(request: Request) -> Any:
     model_settings = settings_store.get_ollama_model_settings(model_name)
     file_tool_enabled = bool(conf.get("fileToolEnabled", True))
     web_search_enabled = bool(conf.get("webSearchEnabled", False))
+    web_search_limit = int(conf.get("webSearchLimit", settings_store.DEFAULT_OLLAMA_WEB_SEARCH_LIMIT))
+    raw_web_search = body.get("webSearch")
+    # 请求里显式带 webSearch 时按本轮开关决定是否提供联网工具；未带时沿用全局开关
+    web_search_requested = raw_web_search if isinstance(raw_web_search, bool) else True
+    web_search_on = bool(web_search_enabled and web_search_requested)
 
     try:
         user_id = settings_store.get_active_user_id()
@@ -1028,15 +1071,15 @@ async def chat(request: Request) -> Any:
 
     client = httpx.AsyncClient(timeout=CHAT_TIMEOUT)
     capabilities: set[str] | None = set()
-    if all_files or web_search_enabled:
+    if all_files or web_search_on:
         capabilities = await _get_model_capabilities(client, conf["baseUrl"], model_name)
     supports_tools = (
-        bool(all_files or web_search_enabled)
+        bool(all_files or web_search_on)
         and capabilities is not None
         and "tools" in capabilities
     )
     supports_vision = capabilities is not None and "vision" in capabilities
-    web_tools_on = bool(web_search_enabled and supports_tools)
+    web_tools_on = bool(web_search_on and supports_tools)
     num_ctx = model_settings["numCtx"]
 
     def build_upstream(use_tools: bool) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -1113,6 +1156,7 @@ async def chat(request: Request) -> Any:
         done_reason = "stop"
         stopped = False
         finalized = False
+        web_search_used = 0
         current_upstream: httpx.Response | None = upstream
         current_messages = list(chat_messages)
         tools_on = bool(tool_defs)
@@ -1320,12 +1364,40 @@ async def chat(request: Request) -> Any:
                         if parsed_call is None:
                             continue
                         tool_name, tool_args = parsed_call
+                        call_id = f"tool_{uuid.uuid4().hex[:16]}"
+                        detail = _tool_call_detail(tool_name, tool_args, file_map)
+                        yield _sse(
+                            "local_tool_use",
+                            {
+                                "type": "local_tool_use",
+                                "id": call_id,
+                                "name": tool_name,
+                                "detail": detail,
+                            },
+                        )
                         if tool_name == "read_file" and execute_tool is not None:
                             result = execute_tool(tool_args)
-                        elif tool_name in ("web_search", "web_fetch") and web_tools_on:
+                        elif tool_name == "web_search" and web_tools_on:
+                            if web_search_limit > 0 and web_search_used >= web_search_limit:
+                                result = (
+                                    f"已达到本次回答的联网搜索次数上限（{web_search_limit} 次），"
+                                    "请基于已有搜索结果与知识回答，不要再调用 web_search。"
+                                )
+                            else:
+                                web_search_used += 1
+                                result = await _execute_web_tool(tool_name, tool_args, num_ctx)
+                        elif tool_name == "web_fetch" and web_tools_on:
                             result = await _execute_web_tool(tool_name, tool_args, num_ctx)
                         else:
                             result = f"未知或不可用的工具：{tool_name}"
+                        yield _sse(
+                            "local_tool_result",
+                            {
+                                "type": "local_tool_result",
+                                "id": call_id,
+                                "ok": not _tool_result_failed(result),
+                            },
+                        )
                         current_messages.append(
                             {
                                 "role": "tool",

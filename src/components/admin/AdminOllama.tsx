@@ -19,16 +19,27 @@ import {
   setOllamaDisabled,
   setOllamaFileToolEnabled,
   setOllamaModel,
+  setOllamaWebSearchEnabled,
   setProvider,
 } from '../../services/settings.js'
+import {
+  readOllamaModelView,
+  readOllamaRecentModels,
+  recordOllamaModelUse,
+  saveOllamaModelView,
+  type OllamaModelView,
+} from '../../services/ollamaRecent.js'
 import { Button } from '../base/Button.js'
 import {
   IconBubbleOutline16,
+  IconCheckOutline16,
+  IconChevronDownOutline14,
   IconChipOutline16,
   IconCpuOutline16,
   IconCubeOutline16,
   IconDatabaseOutline16,
   IconEjectOutline16,
+  IconListOutline16,
   IconPaperclipOutline16,
   IconPlayMediaOutline16,
   IconPulseOutline16,
@@ -135,7 +146,6 @@ export const AdminOllama = ({ siderCollapsed = false }: { siderCollapsed?: boole
   const [refreshing, setRefreshing] = useState(false)
   const [autoRefresh, setAutoRefresh] = useState(true)
   const [now, setNow] = useState(() => Date.now())
-  const [query, setQuery] = useState('')
   const [busyModel, setBusyModel] = useState<string | null>(null)
   const [startingModel, setStartingModel] = useState<string | null>(null)
   const [launching, setLaunching] = useState(false)
@@ -146,6 +156,16 @@ export const AdminOllama = ({ siderCollapsed = false }: { siderCollapsed?: boole
   const disabled = overview?.disabled === true
   const fileToolEnabled = overview?.fileToolEnabled !== false
   const webSearchEnabled = overview?.webSearchEnabled === true
+  const webSearchLimit = overview?.webSearchLimit ?? 6
+  const [query, setQuery] = useState('')
+  const [viewMode, setViewMode] = useState<OllamaModelView>(() => readOllamaModelView())
+  const [recentModels, setRecentModels] = useState<string[]>(() => readOllamaRecentModels())
+  const [viewOpen, setViewOpen] = useState(false)
+  const [limitOpen, setLimitOpen] = useState(false)
+  const [limitUnlimited, setLimitUnlimited] = useState(false)
+  const [limitInput, setLimitInput] = useState('6')
+  const [limitError, setLimitError] = useState<string | null>(null)
+  const [savingLimit, setSavingLimit] = useState(false)
   const [configOpen, setConfigOpen] = useState(false)
   const [baseUrl, setBaseUrl] = useState(DEFAULT_OLLAMA_URL)
   const [configUrl, setConfigUrl] = useState(DEFAULT_OLLAMA_URL)
@@ -194,6 +214,32 @@ export const AdminOllama = ({ siderCollapsed = false }: { siderCollapsed?: boole
       return
     }
     setConfigOpen(false)
+  })
+  const {
+    anchorRef: viewAnchorRef,
+    floatingRef: viewFloatingRef,
+    position: viewPosition,
+  } = useAnchoredPosition<HTMLButtonElement, HTMLDivElement>(viewOpen, {
+    side: 'bottom',
+    align: 'end',
+    offset: 8,
+  })
+  useDismiss(viewOpen, [viewAnchorRef, viewFloatingRef], () => setViewOpen(false))
+  const {
+    anchorRef: limitAnchorRef,
+    floatingRef: limitFloatingRef,
+    position: limitPosition,
+  } = useAnchoredPosition<HTMLButtonElement, HTMLDivElement>(limitOpen, {
+    side: 'bottom',
+    align: 'end',
+    offset: 8,
+    measureKey: limitError,
+  })
+  useDismiss(limitOpen, [limitAnchorRef, limitFloatingRef], () => {
+    if (savingLimit) {
+      return
+    }
+    setLimitOpen(false)
   })
 
   const refresh = useCallback(async (silent = false) => {
@@ -256,15 +302,29 @@ export const AdminOllama = ({ siderCollapsed = false }: { siderCollapsed?: boole
     return () => window.clearInterval(timer)
   }, [hasTimedRunning])
 
+  useEffect(() => {
+    if (viewMode === 'recent') {
+      setRecentModels(readOllamaRecentModels())
+    }
+  }, [viewMode])
+
   const models = overview?.models ?? EMPTY_MODELS
   const modelByName = useMemo(() => new Map(models.map((model) => [model.name, model])), [models])
   const filteredModels = useMemo(() => {
     const keyword = query.trim().toLowerCase()
-    if (!keyword) {
-      return models
+    const list = keyword
+      ? models.filter((model) => model.name.toLowerCase().includes(keyword))
+      : models
+    if (viewMode !== 'recent') {
+      return list
     }
-    return models.filter((model) => model.name.toLowerCase().includes(keyword))
-  }, [models, query])
+    const order = new Map(recentModels.map((name, index) => [name, index]))
+    return [...list].sort(
+      (a, b) =>
+        (order.get(a.name) ?? Number.MAX_SAFE_INTEGER) -
+          (order.get(b.name) ?? Number.MAX_SAFE_INTEGER) || 0
+    )
+  }, [models, query, viewMode, recentModels])
 
   const runningCount = running.length
   const vramTotal = running.reduce((sum, model) => sum + (model.sizeVram || 0), 0)
@@ -316,6 +376,8 @@ export const AdminOllama = ({ siderCollapsed = false }: { siderCollapsed?: boole
 
   const useForChat = (name: string) => {
     setOllamaModel(name)
+    recordOllamaModelUse(name)
+    setRecentModels(readOllamaRecentModels())
     setProvider('ollama')
     newChat()
     showChat()
@@ -519,6 +581,7 @@ export const AdminOllama = ({ siderCollapsed = false }: { siderCollapsed?: boole
     setLoadError(null)
     try {
       await saveOllamaConfig({ webSearchEnabled: next })
+      setOllamaWebSearchEnabled(next)
       setOverview((previous) =>
         previous ? { ...previous, webSearchEnabled: next } : previous
       )
@@ -526,6 +589,49 @@ export const AdminOllama = ({ siderCollapsed = false }: { siderCollapsed?: boole
       setLoadError(errorText(error))
     } finally {
       setTogglingSearch(false)
+    }
+  }
+
+  const openLimitSettings = (anchor: HTMLButtonElement | null) => {
+    limitAnchorRef.current = anchor
+    setLimitUnlimited(webSearchLimit === 0)
+    setLimitInput(String(webSearchLimit > 0 ? webSearchLimit : 6))
+    setLimitError(null)
+    setLimitOpen(true)
+  }
+
+  const saveLimit = async () => {
+    if (savingLimit) {
+      return
+    }
+    let value = 0
+    if (!limitUnlimited) {
+      const parsed = Number(limitInput.trim())
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 50) {
+        setLimitError(t('ollamaWebSearchLimitInvalid'))
+        return
+      }
+      value = parsed
+    }
+    setSavingLimit(true)
+    setLimitError(null)
+    try {
+      await saveOllamaConfig({ webSearchLimit: value })
+      setLimitOpen(false)
+      await refresh()
+    } catch (error) {
+      setLimitError(errorText(error))
+    } finally {
+      setSavingLimit(false)
+    }
+  }
+
+  const changeView = (next: OllamaModelView) => {
+    setViewMode(next)
+    saveOllamaModelView(next)
+    setViewOpen(false)
+    if (next === 'recent') {
+      setRecentModels(readOllamaRecentModels())
     }
   }
 
@@ -780,7 +886,23 @@ export const AdminOllama = ({ siderCollapsed = false }: { siderCollapsed?: boole
               <div className={styles.toolMain}>
                 <div className={styles.toolTitle}>{t('ollamaWebSearchTitle')}</div>
                 <div className={styles.toolDesc}>{t('ollamaWebSearchDescription')}</div>
+                <div className={styles.toolLimit}>
+                  {webSearchLimit > 0
+                    ? t('ollamaWebSearchLimitSummary', { count: webSearchLimit })
+                    : t('ollamaWebSearchLimitUnlimitedSummary')}
+                </div>
               </div>
+              <button
+                ref={limitAnchorRef}
+                type="button"
+                className={`${styles.btn} ${styles.btnSoft}`}
+                aria-label={t('ollamaWebSearchSettings')}
+                title={t('ollamaWebSearchSettings')}
+                onClick={(event) => openLimitSettings(event.currentTarget)}
+              >
+                <IconSettingsOutline16 />
+                {t('ollamaWebSearchSettings')}
+              </button>
               <button
                 type="button"
                 aria-pressed={webSearchEnabled}
@@ -877,6 +999,19 @@ export const AdminOllama = ({ siderCollapsed = false }: { siderCollapsed?: boole
                   onChange={(event) => setQuery(event.target.value)}
                 />
               </label>
+              <button
+                ref={viewAnchorRef}
+                type="button"
+                className={`${styles.btn} ${styles.viewBtn}`}
+                aria-label={t('ollamaViewOptions')}
+                title={t('ollamaViewOptions')}
+                aria-expanded={viewOpen}
+                onClick={() => setViewOpen((value) => !value)}
+              >
+                <IconListOutline16 />
+                {viewMode === 'default' ? t('ollamaViewDefault') : t('ollamaViewRecent')}
+                <IconChevronDownOutline14 />
+              </button>
             </SectionHead>
 
             {filteredModels.length === 0 ? (
@@ -1019,6 +1154,122 @@ export const AdminOllama = ({ siderCollapsed = false }: { siderCollapsed?: boole
                 >
                   {savingConfig ? <Spinner /> : null}
                   {savingConfig ? t('ollamaSettingsSaving') : t('save')}
+                </button>
+              </div>
+            </div>,
+            document.body
+          )
+        : null}
+
+      {viewOpen
+        ? createPortal(
+            <div
+              ref={viewFloatingRef}
+              className={styles.viewMenu}
+              role="menu"
+              style={viewPosition ?? { top: 0, left: 0, visibility: 'hidden' }}
+            >
+              {(['default', 'recent'] as const).map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={viewMode === option}
+                  className={`${styles.viewMenuItem} ${viewMode === option ? styles.viewMenuItemActive : ''}`}
+                  onClick={() => changeView(option)}
+                >
+                  <span>{option === 'default' ? t('ollamaViewDefault') : t('ollamaViewRecent')}</span>
+                  {viewMode === option ? <IconCheckOutline16 /> : null}
+                </button>
+              ))}
+            </div>,
+            document.body
+          )
+        : null}
+
+      {limitOpen
+        ? createPortal(
+            <div
+              ref={limitFloatingRef}
+              className={styles.paramPopover}
+              style={limitPosition ?? { top: 0, left: 0, visibility: 'hidden' }}
+            >
+              <div className={styles.popFields}>
+                <div className={styles.popField}>
+                  <span className={styles.popLabelRow}>
+                    <span className={styles.popLabel}>{t('ollamaWebSearchLimitLabel')}</span>
+                    <span className={styles.popRange}>{t('ollamaWebSearchLimitRange')}</span>
+                  </span>
+                  <div className={styles.limitOptions}>
+                    <label className={styles.limitOption}>
+                      <input
+                        type="radio"
+                        name="web-search-limit-mode"
+                        checked={!limitUnlimited}
+                        onChange={() => {
+                          setLimitUnlimited(false)
+                          setLimitError(null)
+                        }}
+                      />
+                      <span>{t('ollamaWebSearchLimitLimited')}</span>
+                      <input
+                        className={`${styles.popInput} ${styles.limitInput}`}
+                        type="number"
+                        min={1}
+                        max={50}
+                        step={1}
+                        value={limitInput}
+                        disabled={limitUnlimited}
+                        aria-label={t('ollamaWebSearchLimitCountLabel')}
+                        onChange={(event) => {
+                          setLimitInput(event.target.value)
+                          setLimitError(null)
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter') {
+                            void saveLimit()
+                          }
+                        }}
+                      />
+                      <span>{t('ollamaWebSearchLimitUnit')}</span>
+                    </label>
+                    <label className={styles.limitOption}>
+                      <input
+                        type="radio"
+                        name="web-search-limit-mode"
+                        checked={limitUnlimited}
+                        onChange={() => {
+                          setLimitUnlimited(true)
+                          setLimitError(null)
+                        }}
+                      />
+                      <span>{t('ollamaWebSearchLimitUnlimited')}</span>
+                    </label>
+                  </div>
+                  <p className={styles.toolDesc}>{t('ollamaWebSearchLimitHint')}</p>
+                </div>
+              </div>
+              {limitError ? <div className={styles.popError}>{limitError}</div> : null}
+              <div className={styles.popFooter}>
+                <button
+                  type="button"
+                  className={styles.popReset}
+                  onClick={() => {
+                    setLimitUnlimited(false)
+                    setLimitInput('6')
+                    setLimitError(null)
+                  }}
+                >
+                  {t('resetParameters')}
+                </button>
+                <button
+                  type="button"
+                  className={styles.popPrimary}
+                  disabled={savingLimit}
+                  onClick={() => void saveLimit()}
+                >
+                  {savingLimit ? <Spinner /> : null}
+                  {savingLimit ? t('ollamaSettingsSaving') : t('save')}
                 </button>
               </div>
             </div>,

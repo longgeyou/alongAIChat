@@ -65,8 +65,17 @@ export type TextPart = {
   isTemplate?: boolean
 }
 
+/** 本地 Ollama 工具调用提示（文件读取 / 联网搜索 / 读取网页），仅用于展示 */
+export type LocalToolPart = {
+  type: 'local_tool'
+  id: string
+  name: string
+  detail: string
+  status: 'running' | 'done' | 'failed'
+}
+
 /** 服务端工具调用与结果块按协议原样保存；历史请求只回传 read_link 调用与结果 */
-export type ReplyBlock = ThinkingPart | TextPart | ServerToolBlock
+export type ReplyBlock = ThinkingPart | TextPart | ServerToolBlock | LocalToolPart
 
 /**
  * pending：已发出请求，还没收到事件；streaming：正在接收；

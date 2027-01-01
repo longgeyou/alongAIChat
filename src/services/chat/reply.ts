@@ -145,6 +145,17 @@ export const applyEvent = (
           : block
       )
     }
+    case 'local_tool_use':
+      return { ...next, blocks: [...next.blocks, { type: 'local_tool', id: event.id, name: event.name, detail: event.detail, status: 'running' }] }
+    case 'local_tool_result':
+      return {
+        ...next,
+        blocks: next.blocks.map((block) =>
+          block.type === 'local_tool' && block.id === event.id
+            ? { ...block, status: event.ok ? 'done' : 'failed' }
+            : block
+        ),
+      }
     case 'message_delta': {
       const generationMs =
         typeof event.generation_ms === 'number' &&
@@ -180,8 +191,14 @@ export const settleReply = (
   error,
   finishedAt: now,
   blocks: reply.blocks.flatMap((block): ReplyBlock[] => {
-    if (reply.stopReason === 'refusal' && (block.type === 'thinking' || block.type === 'text')) {
+    if (
+      reply.stopReason === 'refusal' &&
+      (block.type === 'thinking' || block.type === 'text')
+    ) {
       return []
+    }
+    if (block.type === 'local_tool' && block.status === 'running') {
+      return [{ ...block, status: status === 'done' ? 'done' : 'failed' }]
     }
     return block.type === 'thinking' && block.startedAt !== undefined && block.endedAt === undefined
       ? [{ ...block, endedAt: now }]

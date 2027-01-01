@@ -395,6 +395,23 @@ def delete_ollama_model_settings(model: str) -> None:
         _set_provider_row("ollama", data)
 
 
+DEFAULT_OLLAMA_WEB_SEARCH_LIMIT = 6
+MAX_OLLAMA_WEB_SEARCH_LIMIT = 50
+
+
+def _parse_web_search_limit(value: Any) -> int:
+    """联网搜索次数上限：0 表示不限制，默认 6，最大 50。"""
+    if isinstance(value, bool) or value is None:
+        return DEFAULT_OLLAMA_WEB_SEARCH_LIMIT
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return DEFAULT_OLLAMA_WEB_SEARCH_LIMIT
+    if number < 0 or number > MAX_OLLAMA_WEB_SEARCH_LIMIT:
+        return DEFAULT_OLLAMA_WEB_SEARCH_LIMIT
+    return number
+
+
 def get_ollama_config() -> dict[str, Any]:
     data = _get_provider_row("ollama")
     keep_alive = str(data.get("keepAlive", "5m"))
@@ -406,6 +423,7 @@ def get_ollama_config() -> dict[str, Any]:
         "disabled": bool(data.get("disabled")),
         "fileToolEnabled": bool(data.get("fileToolEnabled", True)),
         "webSearchEnabled": bool(data.get("webSearchEnabled", False)),
+        "webSearchLimit": _parse_web_search_limit(data.get("webSearchLimit", DEFAULT_OLLAMA_WEB_SEARCH_LIMIT)),
         "defaults": dict(OLLAMA_DEFAULT_MODEL_SETTINGS),
         "modelSettings": get_ollama_model_settings_map(),
     }
@@ -417,6 +435,7 @@ def set_ollama_config(
     disabled: bool | None = None,
     file_tool_enabled: bool | None = None,
     web_search_enabled: bool | None = None,
+    web_search_limit: int | None = None,
 ) -> dict[str, Any]:
     data = _get_provider_row("ollama")
     if base_url is not None and base_url.strip():
@@ -429,6 +448,12 @@ def set_ollama_config(
         data["fileToolEnabled"] = bool(file_tool_enabled)
     if web_search_enabled is not None:
         data["webSearchEnabled"] = bool(web_search_enabled)
+    if web_search_limit is not None:
+        if isinstance(web_search_limit, bool) or not isinstance(web_search_limit, int):
+            raise ValueError("联网搜索次数限制需为整数")
+        if web_search_limit < 0 or web_search_limit > MAX_OLLAMA_WEB_SEARCH_LIMIT:
+            raise ValueError(f"联网搜索次数限制需在 0-{MAX_OLLAMA_WEB_SEARCH_LIMIT} 之间（0 表示不限制）")
+        data["webSearchLimit"] = web_search_limit
     _set_provider_row("ollama", data)
     return get_ollama_config()
 

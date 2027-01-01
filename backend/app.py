@@ -60,8 +60,8 @@ async def lifespan(_app: FastAPI):
     port = os.environ.get("CHAT_DEMO_PORT", "8000")
     host = os.environ.get("CHAT_DEMO_HOST", "127.0.0.1")
     logger.info("服务启动 · http://%s:%s", host, port)
-    if settings_store.get_lan_config().get("enabled"):
-        logger.info("局域网访问已启用：局域网设备需使用用户名和密码登录，本机 127.0.0.1 免登录")
+    if host in ("0.0.0.0", "::"):
+        logger.info("局域网服务器已开启：局域网设备需使用用户名和密码登录，本机 127.0.0.1 免登录")
     yield
 
 

@@ -1,7 +1,8 @@
 """本地服务启动入口：python main.py [-H 0.0.0.0] [-p 8000] [--no-browser]
 
-未启用局域网访问时默认只监听 127.0.0.1；启用后监听所有网卡（0.0.0.0），
-端口以【用户管理 → 局域网访问】中的配置为准，本机 127.0.0.1 免登录、局域网访问需登录。
+默认只监听 127.0.0.1。局域网访问由桌面「alongAIChat 后端管理器」控制：
+管理器以 `-H 0.0.0.0 -p <端口>` 启动「局域网服务器」，此时本机 127.0.0.1 免登录、
+局域网设备必须使用用户名和密码登录。
 """
 from __future__ import annotations
 
@@ -38,25 +39,15 @@ def main() -> None:
     else:
         root = os.path.dirname(os.path.abspath(__file__))
     os.chdir(root)
-    from backend import config, db, settings_store
+    from backend import config, db
 
     config.ensure_dirs()
     db.init_db()
-    try:
-        lan = settings_store.get_lan_config()
-    except Exception:
-        lan = {"enabled": False, "host": "", "port": 8000}
 
-    if lan.get("enabled"):
-        # 启用局域网：监听所有网卡，保证本机 127.0.0.1 与局域网地址同时可用；端口以页面配置为准
-        host = "0.0.0.0"
-        port = int(lan.get("port") or 8000)
-        lan_host = lan.get("host") or "<本机IP>"
-        display = f"http://{lan_host}:{port}（局域网访问需登录） · 本机 http://127.0.0.1:{port}"
-    else:
-        host = args.host or os.environ.get("CHAT_DEMO_HOST") or "127.0.0.1"
-        port = args.port or int(os.environ.get("CHAT_DEMO_PORT", "8000"))
-        display = f"http://{host}:{port}"
+    # 监听地址与端口由参数或环境变量决定（桌面管理器会显式传入）
+    host = args.host or os.environ.get("CHAT_DEMO_HOST") or "127.0.0.1"
+    port = args.port or int(os.environ.get("CHAT_DEMO_PORT", "8000"))
+    display = f"http://{host}:{port}"
 
     os.environ["CHAT_DEMO_HOST"] = host
     os.environ["CHAT_DEMO_PORT"] = str(port)

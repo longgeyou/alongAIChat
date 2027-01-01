@@ -87,7 +87,8 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   const usingOllama = provider === 'ollama' && !ollamaDisabled
   const usingDeepseek = provider === 'deepseek' && !deepseekDisabled
   const ollamaFileToolEnabled = useSettings((state) => state.ollamaFileToolEnabled)
-  const serverToolsUnavailable = usingOllama || model === 'deepseek-v4-pro'
+  const ollamaWebSearchEnabled = useSettings((state) => state.ollamaWebSearchEnabled)
+  const searchUnavailable = usingOllama ? !ollamaWebSearchEnabled : model === 'deepseek-v4-pro'
   const attachmentsUnavailable = usingOllama
     ? !ollamaFileToolEnabled
     : model === 'deepseek-v4-pro'
@@ -181,12 +182,12 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
     return () => observer.disconnect()
   }, [t])
 
-  // v4-pro 不支持服务端工具；切换模型后同步关闭搜索，避免开关显示与请求不一致。
+  // DeepSeek V4 Pro 不支持服务端工具；切换模型后同步关闭搜索，避免开关显示与请求不一致。
   useEffect(() => {
-    if (serverToolsUnavailable && search) {
+    if (!usingOllama && model === 'deepseek-v4-pro' && search) {
       setSearch(false)
     }
-  }, [search, serverToolsUnavailable])
+  }, [search, usingOllama, model])
 
   const acceptFiles = (files: File[]) => {
     if (files.length === 0) {
@@ -360,7 +361,7 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
         </div>
       </div>
       <div className={styles.functionRow}>
-        {/* 左侧：语音输入 / 上传文件 / 智能搜索 */}
+        {/* 左侧：语音输入 / 上传文件 / 联网搜索 */}
         <div ref={togglesRef} className={styles.toggles}>
           <VoiceButton
             status={voice.status}
@@ -396,7 +397,7 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
           />
           <Tooltip
             content={
-              serverToolsUnavailable
+              searchUnavailable
                 ? searchUnavailableText
                 : t('deactivatedSearchTooltip')
             }
@@ -405,14 +406,14 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
               type="button"
               className={clsx(
                 styles.toggle,
-                search && !serverToolsUnavailable && styles.selected,
-                serverToolsUnavailable && styles.toggleUnavailable
+                search && !searchUnavailable && styles.selected,
+                searchUnavailable && styles.toggleUnavailable
               )}
               aria-label={t('search')}
-              aria-pressed={search}
-              aria-disabled={serverToolsUnavailable}
+              aria-pressed={search && !searchUnavailable}
+              aria-disabled={searchUnavailable}
               onClick={() => {
-                if (!serverToolsUnavailable) {
+                if (!searchUnavailable) {
                   setSearch(!search)
                 }
               }}

@@ -163,8 +163,8 @@ def rename_user(user_id: str, name: str) -> dict[str, Any]:
 
 
 def _validate_password(password: str) -> None:
-    if len(password) < 4 or len(password) > 128:
-        raise UserError("密码长度需为 4-128 位")
+    if len(password) < 3 or len(password) > 128:
+        raise UserError("密码长度需为 3-128 位")
 
 
 def set_user_password(user_id: str, password: str) -> None:

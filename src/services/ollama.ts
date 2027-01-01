@@ -38,6 +38,7 @@ export type OllamaOverview = {
   disabled: boolean
   fileToolEnabled: boolean
   webSearchEnabled: boolean
+  webSearchLimit: number
   baseUrl: string
   version: string | null
   models: OllamaModel[]
@@ -54,6 +55,8 @@ export type OllamaConfig = {
   disabled?: boolean
   fileToolEnabled?: boolean
   webSearchEnabled?: boolean
+  /** 联网搜索次数上限：0 表示不限制 */
+  webSearchLimit?: number
 }
 
 export const fetchOllamaOverview = () => apiFetch<OllamaOverview>('/api/ollama/overview')

@@ -244,6 +244,21 @@ export const readMessageEvent = (value: unknown): MessageStreamEvent | null => {
         return null
       }
       break
+    case 'local_tool_use':
+      if (!isString(value.id) || !isString(value.name)) {
+        return null
+      }
+      return {
+        type: 'local_tool_use',
+        id: value.id,
+        name: value.name,
+        detail: isString(value.detail) ? value.detail : '',
+      }
+    case 'local_tool_result':
+      if (!isString(value.id)) {
+        return null
+      }
+      return { type: 'local_tool_result', id: value.id, ok: value.ok !== false }
     case 'message_delta':
       if (
         !isRecord(value.delta) ||

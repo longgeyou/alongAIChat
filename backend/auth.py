@@ -252,8 +252,8 @@ async def change_password(request: Request) -> Any:
         return _error("请求体格式错误", 400)
     new_password = str(body.get("newPassword") or "")
     old_password = str(body.get("oldPassword") or "")
-    if len(new_password) < 4 or len(new_password) > 128:
-        return _error("密码长度需为 4-128 位", 400)
+    if len(new_password) < 3 or len(new_password) > 128:
+        return _error("密码长度需为 3-128 位", 400)
     if is_local_request(request):
         target_id = settings_store.get_active_user_id()
     else:

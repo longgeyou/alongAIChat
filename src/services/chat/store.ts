@@ -4,6 +4,7 @@ import { getAbortReason, throwIfAborted } from '../../utils/abort.js'
 import { createId } from '../../utils/id.js'
 import { ApiError, streamMessage } from '../api/client.js'
 import { streamOllamaChat, type OllamaChatMessage } from '../api/ollamaChat.js'
+import { recordOllamaModelUse } from '../ollamaRecent.js'
 import type { ChatModel, CreateMessageRequest } from '../api/types.js'
 import { extractFileIds, getFileErrorCode, isRetryableApiError } from '../api/errors.js'
 import {
@@ -301,6 +302,7 @@ export const bindChatPersistence = () => {
 const createReply = (): AssistantMessage => {
   const settings = useSettings.getState()
   if (settings.provider === 'ollama' && settings.ollamaModel && !settings.ollamaDisabled) {
+    recordOllamaModelUse(settings.ollamaModel)
     return {
       id: createId(),
       role: 'assistant',
@@ -311,7 +313,7 @@ const createReply = (): AssistantMessage => {
       thinking: settings.ollamaThink,
       maxTokens: null,
       temperature: settings.temperature,
-      search: false,
+      search: settings.search,
       prefix: true,
       status: 'pending',
       blocks: [],
@@ -1244,6 +1246,7 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
               model: ollamaName,
               messages: toOllamaMessages(prepared.history, prepared.question),
               think: Boolean(initial.thinking),
+              webSearch: Boolean(initial.search),
               ...(initial.temperature !== null && initial.temperature !== undefined
                 ? { options: { temperature: initial.temperature } }
                 : {}),

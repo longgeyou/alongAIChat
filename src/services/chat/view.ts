@@ -67,7 +67,23 @@ export type ThinkingStep = { type: 'thinking'; key: string; blocks: ThinkingPart
 /** 工具调用前输出的说明文字 */
 export type PreambleStep = { type: 'text'; key: string; markdown: string }
 
-export type Step = SearchStep | OpenStep | FindStep | ReadLinkStep | ThinkingStep | PreambleStep
+/** 本地 Ollama 工具调用提示（文件读取 / 联网搜索 / 读取网页） */
+export type ToolCallStep = {
+  type: 'tool'
+  key: string
+  name: string
+  detail: string
+  status: ToolStatus
+}
+
+export type Step =
+  | SearchStep
+  | OpenStep
+  | FindStep
+  | ReadLinkStep
+  | ThinkingStep
+  | PreambleStep
+  | ToolCallStep
 
 export type ReplyView = {
   steps: Step[]
@@ -253,6 +269,17 @@ export const buildReplyView = (reply: AssistantMessage, streaming: boolean): Rep
       }
       return
     }
+    if (block.type === 'local_tool') {
+      flushPreamble()
+      steps.push({
+        type: 'tool',
+        key: `local-tool-${block.id}`,
+        name: block.name,
+        detail: block.detail,
+        status: block.status === 'running' ? 'wip' : block.status === 'failed' ? 'failed' : 'done',
+      })
+      return
+    }
     if (block.type !== 'server_tool_use') {
       return
     }
@@ -403,6 +430,9 @@ export const getAreaTitle = (
   }
   if (last?.type === 'read_link' && last.links.some((link) => link.status === 'wip')) {
     return translate('readingLink')
+  }
+  if (last?.type === 'tool' && last.status === 'wip') {
+    return translate('localToolCalling')
   }
   return translate('messageThinking')
 }

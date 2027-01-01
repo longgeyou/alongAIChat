@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import type { ChatModel, ReasoningEffort } from './api/types.js'
 import type { TtsVoice } from './api/speech.js'
 import { apiJson } from './backend.js'
+import { recordOllamaModelUse } from './ollamaRecent.js'
 import { normalizeLocation, type UserLocation } from './location.js'
 import {
   BRAND_ICONS,
@@ -79,6 +80,8 @@ export type Settings = {
   ollamaDisabled: boolean
   /** Ollama 文件读取工具是否启用 */
   ollamaFileToolEnabled: boolean
+  /** Ollama 联网搜索工具是否启用（由后端 ollama 配置统一控制） */
+  ollamaWebSearchEnabled: boolean
   /** DeepSeek 云端模型是否已禁用（由后端 deepseek 配置统一控制） */
   deepseekDisabled: boolean
 }
@@ -122,6 +125,7 @@ const defaultSettings = (): Settings => ({
   ollamaThink: false,
   ollamaDisabled: false,
   ollamaFileToolEnabled: true,
+  ollamaWebSearchEnabled: false,
   deepseekDisabled: false,
 })
 
@@ -157,7 +161,7 @@ const persist = (partial: Partial<Record<keyof Settings, unknown>>) => {
 export const hydrateSettings = (
   input: Record<string, unknown> | undefined,
   deepseek?: { configured: boolean; keyMasked: string; disabled?: boolean },
-  ollama?: { disabled?: boolean; fileToolEnabled?: boolean }
+  ollama?: { disabled?: boolean; fileToolEnabled?: boolean; webSearchEnabled?: boolean }
 ) => {
   const base = defaultSettings()
   const next: Settings = { ...base }
@@ -241,6 +245,7 @@ export const hydrateSettings = (
   if (ollama) {
     next.ollamaDisabled = ollama.disabled === true
     next.ollamaFileToolEnabled = ollama.fileToolEnabled !== false
+    next.ollamaWebSearchEnabled = ollama.webSearchEnabled === true
     if (next.ollamaDisabled && next.provider === 'ollama') {
       next.provider = 'deepseek'
     }
@@ -327,6 +332,11 @@ export const setOllamaFileToolEnabled = (ollamaFileToolEnabled: boolean) => {
   useSettings.setState({ ollamaFileToolEnabled })
 }
 
+/** 切换 Ollama 联网搜索工具（持久化由后端 ollama 配置负责）。 */
+export const setOllamaWebSearchEnabled = (ollamaWebSearchEnabled: boolean) => {
+  useSettings.setState({ ollamaWebSearchEnabled })
+}
+
 /** 切换 Ollama 本地功能禁用状态；禁用时同时把当前模型回退到 DeepSeek 并持久化。 */
 export const setOllamaDisabled = (ollamaDisabled: boolean) => {
   const current = useSettings.getState()
@@ -343,6 +353,7 @@ export const setOllamaDisabled = (ollamaDisabled: boolean) => {
 export const setOllamaModel = (ollamaModel: string) => {
   useSettings.setState({ ollamaModel })
   persist({ ollamaModel })
+  recordOllamaModelUse(ollamaModel)
 }
 
 export const setOllamaThink = (ollamaThink: boolean) => {
