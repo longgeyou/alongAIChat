@@ -34,7 +34,7 @@ except Exception:  # pragma: no cover - 缺少依赖时仍可启动窗口，只�
     Image = None
     ImageDraw = None
 
-APP_NAME = "bosimaoyou 后端管理器"
+APP_NAME = "alongAIChat 后端管理器"
 CONFIG_DIR = Path(os.environ.get("APPDATA") or (Path.home() / "AppData" / "Roaming")) / "bosimaoyou-launcher"
 CONFIG_PATH = Path(os.environ.get("CHAT_LAUNCHER_CONFIG", str(CONFIG_DIR / "config.json")))
 DEFAULT_PORT = 8000
@@ -222,16 +222,72 @@ def error_message_from_payload(payload: dict, fallback: str) -> str:
     return fallback
 
 
+def lan_effective_port(project_dir: Path) -> int | None:
+    """启用局域网访问时，后端实际监听端口以数据库中的局域网端口为准。"""
+    import sqlite3
+
+    db_path = project_dir / "data" / "local_ai.db"
+    if not db_path.is_file():
+        return None
+    try:
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        try:
+            rows = conn.execute(
+                "SELECT key, value FROM settings WHERE key IN ('lan_enabled', 'lan_port')"
+            ).fetchall()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return None
+    values = {row[0]: row[1] for row in rows}
+    if values.get("lan_enabled") != "1":
+        return None
+    try:
+        port = int(values.get("lan_port") or 8000)
+    except (TypeError, ValueError):
+        return None
+    return port if 1 <= port <= 65535 else None
+
+
+def find_server_executable(project_dir: Path | None = None) -> Path | None:
+    """发布版：优先使用随包的后端可执行文件 alongAIChat-server.exe。"""
+    candidates: list[Path] = []
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).resolve().parent
+        candidates.extend([exe_dir, exe_dir.parent])
+    else:
+        script_dir = Path(__file__).resolve().parent
+        candidates.extend([script_dir, script_dir.parent, script_dir.parent.parent])
+    if project_dir is not None:
+        candidates.append(project_dir)
+    candidates.append(Path.cwd())
+    seen: set[str] = set()
+    for base in candidates:
+        key = str(base).lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        for name in ("alongAIChat-server.exe", "alongAIChat-server"):
+            candidate = base / name
+            if candidate.is_file():
+                return candidate.resolve()
+    return None
+
+
 class BackendManager:
     """不依赖界面的后端进程与 HTTP 操作封装，GUI 与 selftest 共用。"""
 
-    def __init__(self, project_dir: Path, port: int, python_exe: str) -> None:
+    def __init__(
+        self, project_dir: Path, port: int, python_exe: str, server_exe: Path | None = None
+    ) -> None:
         self.project_dir = project_dir
-        self.port = port
         self.python_exe = python_exe
+        self.server_exe = server_exe if server_exe is not None else find_server_executable(project_dir)
+        data_base = self.server_exe.parent if self.server_exe is not None else project_dir
+        self.port = lan_effective_port(data_base) or port
         self.proc: subprocess.Popen | None = None
         self.log_file = None
-        self.log_path = project_dir / "logs" / "launcher-server.log"
+        self.log_path = data_base / "logs" / "launcher-server.log"
 
     def url(self, path: str = "") -> str:
         return f"http://127.0.0.1:{self.port}{path}"
@@ -279,17 +335,16 @@ class BackendManager:
         env = os.environ.copy()
         env["PYTHONUNBUFFERED"] = "1"
         env["CHAT_DEMO_PORT"] = str(self.port)
+        if self.server_exe is not None:
+            command = [str(self.server_exe), "--no-browser", "-p", str(self.port)]
+            work_dir = str(self.server_exe.parent)
+        else:
+            command = [self.python_exe, "-u", "main.py", "--no-browser", "-p", str(self.port)]
+            work_dir = str(self.project_dir)
         try:
             self.proc = subprocess.Popen(
-                [
-                    self.python_exe,
-                    "-u",
-                    "main.py",
-                    "--no-browser",
-                    "-p",
-                    str(self.port),
-                ],
-                cwd=str(self.project_dir),
+                command,
+                cwd=work_dir,
                 stdin=subprocess.DEVNULL,
                 stdout=self.log_file,
                 stderr=subprocess.STDOUT,
@@ -321,29 +376,36 @@ class BackendManager:
     def stop(self, timeout: float = 8.0) -> None:
         proc = self.proc
         self.proc = None
+        pid = proc.pid if proc is not None else None
         if proc is not None and proc.poll() is None:
-            try:
-                proc.terminate()
-                proc.wait(timeout=timeout)
-            except subprocess.TimeoutExpired:
-                if IS_WINDOWS:
-                    try:
-                        subprocess.run(
-                            ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
-                            capture_output=True,
-                            creationflags=CREATE_NO_WINDOW,
-                        )
-                    except OSError:
-                        pass
+            if IS_WINDOWS and pid is not None:
+                # PyInstaller onefile 可执行文件会派生实际服务的子进程，必须按进程树结束
                 try:
-                    proc.wait(timeout=3)
+                    subprocess.run(
+                        ["taskkill", "/PID", str(pid), "/T", "/F"],
+                        capture_output=True,
+                        creationflags=CREATE_NO_WINDOW,
+                    )
+                except OSError:
+                    pass
+                try:
+                    proc.wait(timeout=min(timeout, 5.0))
                 except subprocess.TimeoutExpired:
                     try:
                         proc.kill()
                     except OSError:
                         pass
-            except OSError:
-                pass
+            else:
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=timeout)
+                except subprocess.TimeoutExpired:
+                    try:
+                        proc.kill()
+                    except OSError:
+                        pass
+                except OSError:
+                    pass
         self._close_log()
         # 稍等端口释放
         deadline = time.time() + 4
@@ -351,6 +413,18 @@ class BackendManager:
             if not self.health(timeout=0.4):
                 break
             time.sleep(0.2)
+        if IS_WINDOWS and self.health(timeout=0.5):
+            # 兜底：只结束本管理器启动的进程树（例如子进程比父进程晚退出）
+            if pid is not None and self.server_exe is not None:
+                try:
+                    subprocess.run(
+                        ["taskkill", "/PID", str(pid), "/T", "/F"],
+                        capture_output=True,
+                        creationflags=CREATE_NO_WINDOW,
+                    )
+                except OSError:
+                    pass
+                time.sleep(0.5)
 
     def _request(self, path: str, method: str = "GET", timeout: float = 5.0) -> dict:
         request = urllib.request.Request(self.url(path), method=method)
@@ -574,6 +648,23 @@ class LauncherApp:
             cursor="hand2",
         )
         self.btn_stop.pack(side="left", fill="x", expand=True, padx=(10, 0))
+        self.btn_restart = tk.Button(
+            actions,
+            text="重启服务器",
+            command=self.restart_clicked,
+            font=font_base,
+            bg=COLOR_CARD,
+            fg=COLOR_TEXT,
+            activebackground="#EFE8DC",
+            activeforeground=COLOR_TEXT,
+            relief="solid",
+            bd=1,
+            highlightthickness=1,
+            highlightbackground=COLOR_BORDER,
+            height=2,
+            cursor="hand2",
+        )
+        self.btn_restart.pack(side="left", fill="x", expand=True, padx=(10, 0))
         self.btn_browser = tk.Button(
             actions,
             text="跳转到浏览器",
@@ -645,10 +736,17 @@ class LauncherApp:
                 "starting": COLOR_AMBER,
                 "running": COLOR_GREEN,
                 "stopping": COLOR_AMBER,
+                "restarting": COLOR_AMBER,
             }[mode],
         )
         self.status_label.configure(
-            text={"stopped": "已停止", "starting": "正在启动…", "running": "运行中", "stopping": "正在关闭…"}[mode]
+            text={
+                "stopped": "已停止",
+                "starting": "正在启动…",
+                "running": "运行中",
+                "stopping": "正在关闭…",
+                "restarting": "正在重启…",
+            }[mode]
         )
         self.status_detail.configure(
             text=f"http://127.0.0.1:{self.manager.port}" if running else "服务未运行"
@@ -656,6 +754,7 @@ class LauncherApp:
 
         self._set_button_enabled(self.btn_start, stopped, COLOR_ACCENT, "#FFFFFF", COLOR_ACCENT_HOVER)
         self._set_button_enabled(self.btn_stop, running, COLOR_CARD, COLOR_TEXT, "#EFE8DC")
+        self._set_button_enabled(self.btn_restart, running or stopped, COLOR_CARD, COLOR_TEXT, "#EFE8DC")
         self._set_button_enabled(self.btn_browser, running, COLOR_DARK, "#FFFFFF", COLOR_DARK_HOVER)
 
         self.port_entry.configure(
@@ -709,10 +808,11 @@ class LauncherApp:
             return
         self.config["port"] = port
         save_config(self.config)
-        self.manager.port = port
+        effective = lan_effective_port(self.manager.project_dir) or port
+        self.manager.port = effective
         self.mode = "starting"
         self._refresh_ui()
-        self._set_message(f"正在启动本地服务器（端口 {port}）…")
+        self._set_message(f"正在启动本地服务器（端口 {effective}）…")
         threading.Thread(target=self._start_worker, daemon=True).start()
 
     def _start_worker(self) -> None:
@@ -742,6 +842,41 @@ class LauncherApp:
         short = message if len(message) <= 600 else message[:600] + "…"
         self._set_message("启动失败：" + short.splitlines()[0])
         messagebox.showerror("启动失败", short, parent=self.root)
+
+    def restart_clicked(self) -> None:
+        if self.mode == "stopped":
+            self.start_clicked()
+            return
+        if self.mode != "running":
+            return
+        self.mode = "restarting"
+        self._refresh_ui()
+        self._set_message("正在重启本地服务器…")
+        threading.Thread(target=self._restart_worker, daemon=True).start()
+
+    def _restart_worker(self) -> None:
+        error_message = None
+        try:
+            self.manager.stop()
+        except Exception as error:
+            error_message = str(error)
+
+        def cont() -> None:
+            if error_message:
+                self._on_stopped(error_message)
+                return
+            try:
+                port = self._parse_port()
+            except ValueError:
+                port = int(self.config.get("port", DEFAULT_PORT) or DEFAULT_PORT)
+            effective = lan_effective_port(self.manager.project_dir) or port
+            self.manager.port = effective
+            self.mode = "starting"
+            self._refresh_ui()
+            self._set_message(f"正在重启本地服务器（端口 {effective}）…")
+            threading.Thread(target=self._start_worker, daemon=True).start()
+
+        self.post(cont)
 
     def stop_clicked(self) -> None:
         if self.mode != "running":
@@ -890,6 +1025,9 @@ class LauncherApp:
         def tray_stop(icon, item):
             self.post(self.stop_clicked)
 
+        def tray_restart(icon, item):
+            self.post(self.restart_clicked)
+
         def tray_browser(icon, item):
             self.post(self.browser_clicked)
 
@@ -901,6 +1039,7 @@ class LauncherApp:
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("启动本地服务器", tray_start),
             pystray.MenuItem("关闭服务器", tray_stop),
+            pystray.MenuItem("重启服务器", tray_restart),
             pystray.MenuItem("跳转到浏览器", tray_browser),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("退出程序", tray_exit),
@@ -961,11 +1100,18 @@ def run_selftest(port: int) -> int:
     result = {"ok": False, "port": port, "error": None}
     project_dir: Path | None = None
     try:
-        project_dir = resolve_project_dir(config, root=None, allow_prompt=False)
-        result["projectDir"] = str(project_dir)
-        python_exe = find_python(project_dir, config)
-        result["python"] = python_exe
-        manager = BackendManager(project_dir, port, python_exe)
+        server_exe = find_server_executable()
+        if server_exe is not None:
+            project_dir = server_exe.parent
+            result["projectDir"] = str(project_dir)
+            result["server"] = str(server_exe)
+            python_exe = ""
+        else:
+            project_dir = resolve_project_dir(config, root=None, allow_prompt=False)
+            result["projectDir"] = str(project_dir)
+            python_exe = find_python(project_dir, config)
+            result["python"] = python_exe
+        manager = BackendManager(project_dir, port, python_exe, server_exe)
         manager.start()
         try:
             manager.wait_ready(timeout=30)
@@ -1027,8 +1173,13 @@ def main() -> int:
     root = tk.Tk()
     root.withdraw()
     try:
-        project_dir = resolve_project_dir(config, root=root, allow_prompt=True)
-        python_exe = find_python(project_dir, config)
+        server_exe = find_server_executable()
+        if server_exe is not None:
+            project_dir = server_exe.parent
+            python_exe = ""
+        else:
+            project_dir = resolve_project_dir(config, root=root, allow_prompt=True)
+            python_exe = find_python(project_dir, config)
     except Exception as error:
         messagebox.showerror(APP_NAME, str(error), parent=root)
         root.destroy()

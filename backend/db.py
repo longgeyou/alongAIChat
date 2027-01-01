@@ -18,6 +18,9 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'member',
+  password_salt TEXT,
+  password_hash TEXT,
   sort_order REAL NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
@@ -146,6 +149,14 @@ CREATE TABLE IF NOT EXISTS provider_configs (
   updated_at INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS auth_sessions (
+  token TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions(user_id);
+
 CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -190,6 +201,13 @@ def init_db() -> None:
             conn.execute("ALTER TABLE messages ADD COLUMN first_token_at INTEGER")
         if "generation_ms" not in columns:
             conn.execute("ALTER TABLE messages ADD COLUMN generation_ms REAL")
+        user_columns = {row[1] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
+        if "role" not in user_columns:
+            conn.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'member'")
+        if "password_hash" not in user_columns:
+            conn.execute("ALTER TABLE users ADD COLUMN password_hash TEXT")
+        if "password_salt" not in user_columns:
+            conn.execute("ALTER TABLE users ADD COLUMN password_salt TEXT")
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         conn.commit()
     finally:

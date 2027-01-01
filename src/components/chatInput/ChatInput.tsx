@@ -82,8 +82,10 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   const ollamaModel = useSettings((state) => state.ollamaModel)
   const ollamaThink = useSettings((state) => state.ollamaThink)
   const ollamaDisabled = useSettings((state) => state.ollamaDisabled)
+  const deepseekDisabled = useSettings((state) => state.deepseekDisabled)
   const search = useSettings((state) => state.search)
   const usingOllama = provider === 'ollama' && !ollamaDisabled
+  const usingDeepseek = provider === 'deepseek' && !deepseekDisabled
   const ollamaFileToolEnabled = useSettings((state) => state.ollamaFileToolEnabled)
   const serverToolsUnavailable = usingOllama || model === 'deepseek-v4-pro'
   const attachmentsUnavailable = usingOllama
@@ -99,7 +101,14 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   const [modelMenuView, setModelMenuView] = useState<
     'root' | 'model' | 'effort' | 'advanced' | 'local'
   >('root')
-  const menuView = ollamaDisabled && modelMenuView === 'local' ? 'root' : modelMenuView
+  const menuView =
+    (ollamaDisabled && modelMenuView === 'local') ||
+    (deepseekDisabled &&
+      (modelMenuView === 'model' ||
+        modelMenuView === 'effort' ||
+        modelMenuView === 'advanced'))
+      ? 'root'
+      : modelMenuView
   const [localOverview, setLocalOverview] = useState<OllamaOverview | null>(null)
   const [localLoading, setLocalLoading] = useState(false)
   const openLocalModels = () => {
@@ -135,7 +144,15 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
     if (ollamaDisabled && modelMenuView === 'local') {
       setModelMenuView('root')
     }
-  }, [ollamaDisabled, modelMenuView])
+    if (
+      deepseekDisabled &&
+      (modelMenuView === 'model' ||
+        modelMenuView === 'effort' ||
+        modelMenuView === 'advanced')
+    ) {
+      setModelMenuView('root')
+    }
+  }, [ollamaDisabled, deepseekDisabled, modelMenuView])
   const effortLabel = (effort: ReasoningEffort) =>
     t(
       effort === 'none'
@@ -181,8 +198,17 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
       })
       return
     }
-    if (useChatStore.getState().importingHistory || (!usingOllama && !ensureApiKey())) {
+    if (useChatStore.getState().importingHistory) {
       return
+    }
+    if (!usingOllama) {
+      if (deepseekDisabled) {
+        showToast({ key: 'deepseekDisabledToast' })
+        return
+      }
+      if (!ensureApiKey()) {
+        return
+      }
     }
     const error = addDraftFiles(
       sessionId,
@@ -196,11 +222,14 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   }
   const retryFile = useCallback(
     (id: string) => {
-      if (!useChatStore.getState().importingHistory && (usingOllama || ensureApiKey())) {
+      if (
+        !useChatStore.getState().importingHistory &&
+        (usingOllama || (!deepseekDisabled && ensureApiKey()))
+      ) {
         retryDraftAttachment(sessionId, id, useSettings.getState().apiKey ?? '', usingOllama)
       }
     },
-    [sessionId, usingOllama]
+    [sessionId, usingOllama, deepseekDisabled]
   )
   const removeFile = useCallback(
     (id: string) => {
@@ -265,6 +294,9 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
         showToast({ key: 'ollamaSelectModelFirst' })
         return
       }
+    } else if (!usingDeepseek) {
+      showToast({ key: 'deepseekDisabledToast' })
+      return
     } else if (!ensureApiKey()) {
       return
     }
@@ -349,7 +381,7 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
             icon={<IconPaperclipOutline16 />}
             tooltip={attachmentsUnavailable ? attachmentsUnavailableText : t('uploadFile')}
             disabled={importingHistory || attachmentsUnavailable}
-            onClick={() => (usingOllama || ensureApiKey()) && fileInputRef.current?.click()}
+            onClick={() => (usingOllama || (!deepseekDisabled && ensureApiKey())) && fileInputRef.current?.click()}
           />
           <input
             ref={fileInputRef}
@@ -456,6 +488,11 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
             >
               {menuView === 'root' ? (
                 <>
+                  {ollamaDisabled && deepseekDisabled ? (
+                    <div className={styles.modelMenuStatus}>{t('modelMenuAllDisabled')}</div>
+                  ) : null}
+                  {!deepseekDisabled ? (
+                    <>
                   <div className={styles.modelMenuSection}>{t('providerDeepseek')}</div>
                   <button
                     type="button"
@@ -492,6 +529,8 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
                       <IconChevronRightOutline14 />
                     </span>
                   </button>
+                    </>
+                  ) : null}
                   {!ollamaDisabled ? (
                     <>
                       <div className={styles.modelMenuSection}>{t('providerOllama')}</div>

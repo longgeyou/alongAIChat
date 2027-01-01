@@ -37,6 +37,7 @@ export type OllamaOverview = {
   online: boolean
   disabled: boolean
   fileToolEnabled: boolean
+  webSearchEnabled: boolean
   baseUrl: string
   version: string | null
   models: OllamaModel[]
@@ -52,6 +53,7 @@ export type OllamaConfig = {
   keepAlive: string
   disabled?: boolean
   fileToolEnabled?: boolean
+  webSearchEnabled?: boolean
 }
 
 export const fetchOllamaOverview = () => apiFetch<OllamaOverview>('/api/ollama/overview')

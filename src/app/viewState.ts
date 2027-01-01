@@ -1,14 +1,14 @@
 import { create } from 'zustand'
 
 /** 主区域当前显示的页面：聊天或四个管理页 */
-export type AppView = 'chat' | 'ollama' | 'users' | 'stats' | 'backend'
+export type AppView = 'chat' | 'deepseek' | 'ollama' | 'users' | 'stats' | 'backend' | 'data'
 
 type AppViewState = {
   view: AppView
   setView: (view: AppView) => void
 }
 
-const VIEWS: readonly AppView[] = ['chat', 'ollama', 'users', 'stats', 'backend']
+const VIEWS: readonly AppView[] = ['chat', 'deepseek', 'ollama', 'users', 'stats', 'backend', 'data']
 
 const initialView = (): AppView => {
   if (typeof location === 'undefined') {

@@ -1,6 +1,6 @@
 {
   "name": "along-ai-chat",
-  "version": "0.2.0",
+  "version": "0.0.1",
   "description": "本地优先的 AI 聊天工作台：DeepSeek 云端 + Ollama 本地模型，FastAPI + SQLite 后端与桌面管理器。",
   "license": "MIT",
   "private": true,

@@ -142,8 +142,10 @@ export const AdminOllama = ({ siderCollapsed = false }: { siderCollapsed?: boole
   const [shuttingDown, setShuttingDown] = useState(false)
   const [togglingDisabled, setTogglingDisabled] = useState(false)
   const [togglingTool, setTogglingTool] = useState(false)
+  const [togglingSearch, setTogglingSearch] = useState(false)
   const disabled = overview?.disabled === true
   const fileToolEnabled = overview?.fileToolEnabled !== false
+  const webSearchEnabled = overview?.webSearchEnabled === true
   const [configOpen, setConfigOpen] = useState(false)
   const [baseUrl, setBaseUrl] = useState(DEFAULT_OLLAMA_URL)
   const [configUrl, setConfigUrl] = useState(DEFAULT_OLLAMA_URL)
@@ -508,6 +510,25 @@ export const AdminOllama = ({ siderCollapsed = false }: { siderCollapsed?: boole
     }
   }
 
+  const toggleWebSearch = async () => {
+    if (togglingSearch) {
+      return
+    }
+    const next = !webSearchEnabled
+    setTogglingSearch(true)
+    setLoadError(null)
+    try {
+      await saveOllamaConfig({ webSearchEnabled: next })
+      setOverview((previous) =>
+        previous ? { ...previous, webSearchEnabled: next } : previous
+      )
+    } catch (error) {
+      setLoadError(errorText(error))
+    } finally {
+      setTogglingSearch(false)
+    }
+  }
+
   const toggleDisabled = async () => {
     if (togglingDisabled) {
       return
@@ -749,6 +770,27 @@ export const AdminOllama = ({ siderCollapsed = false }: { siderCollapsed?: boole
               >
                 {togglingTool ? <Spinner /> : null}
                 {fileToolEnabled ? t('ollamaFileToolOn') : t('ollamaFileToolOff')}
+              </button>
+            </div>
+
+            <div className={styles.toolCard}>
+              <span className={styles.toolIcon}>
+                <IconSearchOutline16 />
+              </span>
+              <div className={styles.toolMain}>
+                <div className={styles.toolTitle}>{t('ollamaWebSearchTitle')}</div>
+                <div className={styles.toolDesc}>{t('ollamaWebSearchDescription')}</div>
+              </div>
+              <button
+                type="button"
+                aria-pressed={webSearchEnabled}
+                aria-label={t('ollamaWebSearchTitle')}
+                className={`${styles.btn} ${webSearchEnabled ? styles.btnPrimary : styles.btnSoft}`}
+                disabled={togglingSearch}
+                onClick={() => void toggleWebSearch()}
+              >
+                {togglingSearch ? <Spinner /> : null}
+                {webSearchEnabled ? t('ollamaFileToolOn') : t('ollamaFileToolOff')}
               </button>
             </div>
 

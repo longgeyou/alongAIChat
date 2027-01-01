@@ -4,6 +4,8 @@ import { apiFetch, apiJson } from './backend.js'
 export type UserSummary = {
   id: string
   name: string
+  role?: 'admin' | 'member'
+  hasPassword?: boolean
   createdAt: number
   updatedAt?: number
   sessionCount?: number
@@ -32,7 +34,8 @@ export const refreshUsers = async (): Promise<UserSummary[]> => {
   return data.users
 }
 
-export const createUser = (name: string) => apiJson<UserSummary>('POST', '/api/users', { name })
+export const createUser = (name: string, password?: string) =>
+  apiJson<UserSummary>('POST', '/api/users', { name, ...(password ? { password } : {}) })
 
 export const renameUser = (id: string, name: string) =>
   apiJson<UserSummary>('PATCH', `/api/users/${encodeURIComponent(id)}`, { name })
@@ -45,3 +48,7 @@ export const activateUser = async (id: string): Promise<void> => {
   await apiJson('POST', `/api/users/${encodeURIComponent(id)}/activate`)
   window.location.reload()
 }
+
+/** 设置或重置用户的登录密码（用于局域网登录）。 */
+export const setUserPassword = (id: string, password: string) =>
+  apiJson<{ ok: boolean }>('POST', `/api/users/${encodeURIComponent(id)}/password`, { password })

@@ -1,6 +1,9 @@
 """全局设置、用户级设置、厂商配置（Secret 加密存储）以及计费计算。"""
 from __future__ import annotations
 
+import ipaddress
+from contextvars import ContextVar
+
 import base64
 import copy
 import json
@@ -196,7 +199,25 @@ def save_billing(billing: dict[str, Any]) -> dict[str, Any]:
     return get_billing()
 
 
+_scoped_user: ContextVar[str | None] = ContextVar("chat_scoped_user", default=None)
+
+
+def set_scoped_user(user_id: str):
+    """远程登录会话把后续 get_active_user_id() 限定到该用户（本机访问不设置）。"""
+    return _scoped_user.set(user_id)
+
+
+def reset_scoped_user(token) -> None:
+    _scoped_user.reset(token)
+
+
 def get_active_user_id() -> str:
+    scoped = _scoped_user.get()
+    if scoped:
+        with db() as conn:
+            found = conn.execute("SELECT id FROM users WHERE id = ?", (scoped,)).fetchone()
+        if found:
+            return found["id"]
     row = None
     with db() as conn:
         row = conn.execute("SELECT value FROM settings WHERE key = 'active_user_id'").fetchone()
@@ -276,12 +297,13 @@ def _set_provider_row(provider: str, data: dict[str, Any]) -> None:
         )
 
 
-def get_deepseek_secret() -> dict[str, str]:
-    """内部使用：返回明文 Key 与 baseUrl。"""
+def get_deepseek_secret() -> dict[str, Any]:
+    """内部使用：返回明文 Key、baseUrl 与禁用状态。"""
     data = _get_provider_row("deepseek")
     return {
         "apiKey": decrypt_secret(str(data.get("apiKeyEnc", ""))),
         "baseUrl": str(data.get("baseUrl") or config.DEFAULT_DEEPSEEK_BASE_URL).rstrip("/"),
+        "disabled": bool(data.get("disabled")),
     }
 
 
@@ -291,10 +313,15 @@ def get_deepseek_public() -> dict[str, Any]:
         "configured": bool(secret["apiKey"]),
         "keyMasked": mask_secret(secret["apiKey"]),
         "baseUrl": secret["baseUrl"],
+        "disabled": bool(secret["disabled"]),
     }
 
 
-def set_deepseek_config(api_key: str | None = None, base_url: str | None = None) -> dict[str, Any]:
+def set_deepseek_config(
+    api_key: str | None = None,
+    base_url: str | None = None,
+    disabled: bool | None = None,
+) -> dict[str, Any]:
     data = _get_provider_row("deepseek")
     if base_url is not None and base_url.strip():
         data["baseUrl"] = base_url.strip().rstrip("/")
@@ -303,6 +330,8 @@ def set_deepseek_config(api_key: str | None = None, base_url: str | None = None)
             data["apiKeyEnc"] = encrypt_secret(api_key.strip())
         else:
             data["apiKeyEnc"] = ""
+    if disabled is not None:
+        data["disabled"] = bool(disabled)
     _set_provider_row("deepseek", data)
     return get_deepseek_public()
 
@@ -376,6 +405,7 @@ def get_ollama_config() -> dict[str, Any]:
         "keepAlive": keep_alive,
         "disabled": bool(data.get("disabled")),
         "fileToolEnabled": bool(data.get("fileToolEnabled", True)),
+        "webSearchEnabled": bool(data.get("webSearchEnabled", False)),
         "defaults": dict(OLLAMA_DEFAULT_MODEL_SETTINGS),
         "modelSettings": get_ollama_model_settings_map(),
     }
@@ -386,6 +416,7 @@ def set_ollama_config(
     keep_alive: str | None = None,
     disabled: bool | None = None,
     file_tool_enabled: bool | None = None,
+    web_search_enabled: bool | None = None,
 ) -> dict[str, Any]:
     data = _get_provider_row("ollama")
     if base_url is not None and base_url.strip():
@@ -396,6 +427,8 @@ def set_ollama_config(
         data["disabled"] = bool(disabled)
     if file_tool_enabled is not None:
         data["fileToolEnabled"] = bool(file_tool_enabled)
+    if web_search_enabled is not None:
+        data["webSearchEnabled"] = bool(web_search_enabled)
     _set_provider_row("ollama", data)
     return get_ollama_config()
 
@@ -462,3 +495,54 @@ def compute_cost(
         "missCost": miss,
         "outputCost": out,
     }
+
+
+def get_lan_config() -> dict[str, Any]:
+    """局域网访问配置（存 settings 表）：是否启用、展示地址、端口。"""
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT key, value FROM settings WHERE key IN ('lan_enabled','lan_host','lan_port')"
+        ).fetchall()
+    values = {row["key"]: row["value"] for row in rows}
+    try:
+        port = int(values.get("lan_port") or 8000)
+    except ValueError:
+        port = 8000
+    if port < 1 or port > 65535:
+        port = 8000
+    return {
+        "enabled": values.get("lan_enabled") == "1",
+        "host": values.get("lan_host") or "",
+        "port": port,
+    }
+
+
+def set_lan_config(
+    enabled: bool | None = None,
+    host: str | None = None,
+    port: int | None = None,
+) -> dict[str, Any]:
+    current = get_lan_config()
+    next_enabled = current["enabled"] if enabled is None else bool(enabled)
+    next_host = current["host"] if host is None else host.strip()
+    if next_host:
+        try:
+            ipaddress.IPv4Address(next_host)
+        except ValueError as error:
+            raise ValueError("局域网地址需为有效的 IPv4 地址（如 192.168.1.20 或 0.0.0.0）") from error
+    next_port = current["port"] if port is None else int(port)
+    if next_port < 1 or next_port > 65535:
+        raise ValueError("端口需在 1-65535 之间")
+    with db() as conn:
+        now = now_ms()
+        for key, value in (
+            ("lan_enabled", "1" if next_enabled else "0"),
+            ("lan_host", next_host),
+            ("lan_port", str(next_port)),
+        ):
+            conn.execute(
+                "INSERT INTO settings(key, value, updated_at) VALUES(?, ?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+                (key, value, now),
+            )
+    return get_lan_config()

@@ -18,7 +18,11 @@
 - **四个管理页面**（侧栏功能区入口）：Ollama 本地、用户管理、统计、后端管理（状态 / 配置 / 日志 / 备份下载）。
 - **多用户空间**：无密码无登录，仅做本地空间隔离；切换用户后会话、分组、附件、设置各自独立。
 - **主题与外观**：浅色 / 深色 / 像素 / 赛博 / 系统主题；主题色由图标（优雅猫 + 水果）主体色动态生成；字体可选默认 / 霞鹜文楷 / 华文楷体 / 微软雅黑；中英文界面。
-- **Windows 桌面管理器**：托盘常驻，一键启动 / 关闭本地服务器、设置端口、选择用户跳转浏览器。
+- **Windows 桌面管理器**：托盘常驻，一键启动 / 重启 / 关闭本地服务器、设置端口、选择用户跳转浏览器。
+- **用户与局域网访问**：默认用户 `admin`（管理员，不可删除）；本机 `127.0.0.1` 访问免登录；可在【用户管理】启用局域网访问（自动枚举网卡、可设端口），局域网设备必须使用用户名与密码登录，普通成员只能聊天，管理页面（DeepSeek 模型、Ollama 本地、用户管理、统计、后端管理、数据管理）仅管理员可用。
+- **DeepSeek 模型页**：独立管理页面，设置 API Key（加密存入数据库）并可启用 / 禁用云端模型；禁用后会话菜单不再提供 DeepSeek。
+- **数据管理与附件管理**：导出数据库 / 数据包（全部或按用户，ZIP 或 `.db`）、导入恢复、备份列表（下载 / 删除 / 恢复）；【后端管理】内按用户查看附件并单个 / 批量 / 清空删除；多选会话可导出为数据库（ZIP / `.db`）。
+- **Ollama 联网搜索**：内置免 Key 搜索（抓取 Bing / DuckDuckGo）与网页正文读取工具 `web_fetch`，在【Ollama 本地】页面开关；流式超时与错误会及时终止并提示，不再卡住会话。
 
 ## 目录结构
 
@@ -26,7 +30,7 @@
 main.py                 # 后端入口（FastAPI，托管 dist/）
 backend/                # Python 后端：SQLite 数据层、DeepSeek 代理、Ollama 适配、文件读取、统计、系统管理
 src/                    # 前端源码（React + TypeScript + rspack，CSS Modules + 主题变量）
-scripts/                # 桌面后端管理器 launcher.py 与图标资源
+scripts/                # 桌面后端管理器 launcher.py、图标资源与一键发布打包脚本 build_release.ps1
 docs/                   # 设计稿与说明文档
 tests/                  # 后端冒烟测试（pytest）
 开启服务器.bat          # Windows 双击启动脚本（首次运行自动安装 Python 依赖）
@@ -76,6 +80,26 @@ pnpm dev                           # 终端 2：前端开发服务（热更新�
 | `python main.py -p 8010 --no-browser` | 指定端口、不自动打开浏览器 |
 | `python -m pytest tests -q` | 运行后端冒烟测试 |
 
+## 发布打包（v0.0.1）
+
+运行一键脚本生成免 Python 的独立发布包（需要 Node.js/pnpm 与安装了 PyInstaller、pystray、pillow 及 `requirements.txt` 的 Python）：
+
+```powershell
+pwsh -File scripts/build_release.ps1            # 或 powershell -ExecutionPolicy Bypass -File scripts/build_release.ps1
+```
+
+产物位于 `release/alongAIChat-v0.0.1-win64/` 与 `release/alongAIChat-v0.0.1-win64.zip`（附 `.sha256`）：
+
+```text
+alongAIChat-v0.0.1-win64/
+  alongAIChat-server.exe   # 后端服务（PyInstaller 单文件，内置 FastAPI + 全部 Python 依赖）
+  后端管理器.exe            # 桌面管理器（托盘常驻，启动 / 重启服务器、跳转浏览器）
+  dist/                    # 前端构建产物（由后端托管）
+  README.md / README.zh-CN.md / LICENSE
+```
+
+用户解压后双击 `后端管理器.exe`，点「启动本地服务器」即可使用；data 与 logs 会生成在发布目录旁。请保持 `alongAIChat-server.exe`、`后端管理器.exe` 与 `dist/` 在同一目录。
+
 ## 桌面管理器（Windows）
 
 源码在 `scripts/launcher.py`（tkinter 界面 + pystray 托盘），用 PyInstaller 打包为单文件 exe：
@@ -123,8 +147,8 @@ pyinstaller --noconfirm --clean --onefile --windowed --name "后端管理器" ^
 
 ## 已知限制与后续计划
 
-- 定位为本地单机使用，暂不支持外网服务器 / 多端同步。
-- Ollama 本地模型暂只支持文件读取工具，联网搜索尚未实现。
+- 以本地单机使用为主，可选启用局域网访问（需用户名 + 密码登录；传输为 HTTP 明文，暂不支持 HTTPS 与外网穿透）。
+- Ollama 本地模型支持文件读取与内置免 Key 联网搜索（不使用第三方搜索 API）。
 - 桌面管理器仅支持 Windows；Ollama 本地启动 / 关闭依赖本机 `ollama` 命令与本机地址。
 - 上下文用量统计基于模型报告的实际 token；总用时 / TTFT / TPS 只统计已结束且有有效用量的回复（本地模型优先使用 Ollama 的 `eval_duration`）。
 

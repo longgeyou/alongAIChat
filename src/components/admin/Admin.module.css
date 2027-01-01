@@ -1455,3 +1455,158 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* ---------- 数据管理 / 附件管理 ---------- */
+.dataSelect {
+  flex-shrink: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: 10px;
+  background-color: var(--dsw-alias-bg-layer-3);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 12.5px;
+  outline: none;
+}
+
+.dataSelect:focus {
+  border-color: var(--dsw-alias-brand-text);
+}
+
+.attachSection {
+  margin-top: 26px;
+}
+
+.attachSummary {
+  margin: -6px 0 12px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.attachUser {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.attachFiles {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 10px 20px;
+  padding-left: 12px;
+  border-left: 1px solid var(--dsw-alias-border-l2);
+}
+
+.attachRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+  background-color: var(--dsw-alias-bg-layer-3);
+}
+
+.attachCheck {
+  flex-shrink: 0;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--dsw-alias-brand-primary);
+}
+
+.attachMain {
+  flex: 1;
+  min-width: 0;
+}
+
+.attachName {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--dsw-alias-label-primary);
+  word-break: break-all;
+}
+
+.attachMeta {
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--dsw-alias-label-tertiary);
+  word-break: break-word;
+}
+
+.attachTagWarn {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent);
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 10.5px;
+  line-height: 16px;
+}
+
+/* ---------- 用户角色 / 局域网访问 ---------- */
+.badgeRole,
+.badgeRoleAdmin {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.badgeRole {
+  background-color: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-secondary);
+}
+
+.badgeRoleAdmin {
+  background-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent);
+  color: var(--dsw-alias-brand-text);
+}
+
+.lanRow {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 12px;
+}
+
+.lanRow .fieldLabel {
+  flex-shrink: 0;
+  width: 92px;
+  margin: 0;
+}
+
+.lanControl {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lanControl .input,
+.lanControl .dataSelect {
+  max-width: 240px;
+}
+
+.lanFooter {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.lanSaved {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-brand-text);
+}

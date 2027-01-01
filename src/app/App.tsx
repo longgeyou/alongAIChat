@@ -26,10 +26,13 @@ import { applyBrandThemeColor, useTheme } from './theme.js'
 import { CollapsedSider } from '../components/sider/CollapsedSider.js'
 import { closeMobileSider } from '../components/sider/mobileSiderState.js'
 import { useAppView } from './viewState.js'
+import { useIsAdmin } from '../services/auth.js'
+import { AdminDeepSeek } from '../components/admin/AdminDeepSeek.js'
 import { AdminOllama } from '../components/admin/AdminOllama.js'
 import { AdminUsers } from '../components/admin/AdminUsers.js'
 import { AdminStats } from '../components/admin/AdminStats.js'
 import { AdminBackend } from '../components/admin/AdminBackend.js'
+import { AdminData } from '../components/admin/AdminData.js'
 import { MobileSider, Sider } from '../components/sider/Sider.js'
 import styles from './App.module.css'
 
@@ -61,6 +64,8 @@ export const App = () => {
   )
   const activeId = useChatStore((state) => state.activeId)
   const view = useAppView((state) => state.view)
+  const isAdmin = useIsAdmin()
+  const effectiveView = isAdmin ? view : 'chat'
 
   usePreventPageScroll(isMobile)
 
@@ -118,14 +123,23 @@ export const App = () => {
   useEffect(closeSearchPanel, [activeId])
   // 切换会话时停止朗读
   useEffect(stopReadAloud, [activeId])
+  useEffect(() => {
+    if (!isAdmin && useAppView.getState().view !== 'chat') {
+      useAppView.getState().setView('chat')
+    }
+  }, [isAdmin])
   // 移动端选中会话、切换布局后收起抽屉
   useEffect(closeMobileSider, [activeId, isMobile])
 
   useEffect(() => {
     void initChat()
-    // 仅在聊天页且使用 DeepSeek 时提示配置 API Key；管理页和本地模型不需要 Key
+    // 仅在聊天页且使用 DeepSeek 时提示配置 API Key；管理页、本地模型或 DeepSeek 已禁用时不需要 Key
     const settings = useSettings.getState()
-    if (useAppView.getState().view === 'chat' && settings.provider !== 'ollama') {
+    if (
+      useAppView.getState().view === 'chat' &&
+      settings.provider !== 'ollama' &&
+      !settings.deepseekDisabled
+    ) {
       ensureApiKey()
     }
   }, [])
@@ -149,17 +163,21 @@ export const App = () => {
             </div>
           ) : null}
           <div className={styles.content}>
-            {view !== 'chat' ? (
+            {effectiveView !== 'chat' ? (
               <>
                 {siderCollapsed ? <CollapsedSider /> : null}
-                {view === 'ollama' ? (
+                {effectiveView === 'deepseek' ? (
+                  <AdminDeepSeek siderCollapsed={siderCollapsed} />
+                ) : effectiveView === 'ollama' ? (
                   <AdminOllama siderCollapsed={siderCollapsed} />
-                ) : view === 'users' ? (
+                ) : effectiveView === 'users' ? (
                   <AdminUsers siderCollapsed={siderCollapsed} />
-                ) : view === 'stats' ? (
+                ) : effectiveView === 'stats' ? (
                   <AdminStats siderCollapsed={siderCollapsed} />
-                ) : (
+                ) : effectiveView === 'backend' ? (
                   <AdminBackend siderCollapsed={siderCollapsed} />
+                ) : (
+                  <AdminData siderCollapsed={siderCollapsed} />
                 )}
               </>
             ) : (

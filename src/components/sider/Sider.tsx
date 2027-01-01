@@ -1,4 +1,5 @@
 import clsx from 'clsx'
+import { createPortal } from 'react-dom'
 import {
   useEffect,
   useMemo,
@@ -16,6 +17,9 @@ import {
   IconChevronRightOutline14,
   IconChartOutline16,
   IconCpuOutline16,
+  IconCubeOutline16,
+  IconDatabaseOutline16,
+  IconGridOutline16,
   IconTerminalOutline16,
   IconUsersOutline16,
   IconClockOutline16,
@@ -71,13 +75,16 @@ import {
 import type { SessionSummary } from '../../services/chat/types.js'
 import { Button } from '../base/Button.js'
 import { IconButton } from '../base/IconButton.js'
+import { useAnchoredPosition, useDismiss } from '../base/anchored.js'
 import { Menu, type MenuOption } from '../base/Menu.js'
 import { Modal } from '../base/Modal.js'
 import { showToast } from '../base/toastState.js'
 import { openSettings } from '../settings/settingsDialogState.js'
 import { exportSelectedHistoryText } from '../../services/chat/backup.js'
+import { exportData } from '../../services/data.js'
 import { closeMobileSider, useMobileSider } from './mobileSiderState.js'
 import { useAppView } from '../../app/viewState.js'
+import { logoutSession, useAuth, useIsAdmin } from '../../services/auth.js'
 import { activateUser, useUsers } from '../../services/users.js'
 import { SessionItem } from './SessionItem.js'
 import { SidebarCheckbox } from './SidebarCheckbox.js'
@@ -166,10 +173,31 @@ const downloadBlob = (name: string, blob: Blob) => {
 export const Sider = ({ mobile = false, collapsed = false }: { mobile?: boolean; collapsed?: boolean }) => {
   const t = useTranslate()
   const view = useAppView((state) => state.view)
+  const isAdmin = useIsAdmin()
+  const authLocal = useAuth((state) => state.local)
+  const authName = useAuth((state) => state.name)
   const setView = useAppView((state) => state.setView)
+  const moreItems = [
+    { id: 'users', icon: <IconUsersOutline16 />, label: t('navUsers') },
+    { id: 'stats', icon: <IconChartOutline16 />, label: t('navStats') },
+    { id: 'backend', icon: <IconTerminalOutline16 />, label: t('navBackend') },
+    { id: 'data', icon: <IconDatabaseOutline16 />, label: t('navData') },
+  ] as const
+  const moreActive = moreItems.some((item) => item.id === view)
   const users = useUsers((state) => state.users)
   const activeUserId = useUsers((state) => state.activeUserId)
   const [userPopOpen, setUserPopOpen] = useState(false)
+  const [moreOpen, setMoreOpen] = useState(false)
+  const {
+    anchorRef: moreAnchorRef,
+    floatingRef: moreFloatingRef,
+    position: morePosition,
+  } = useAnchoredPosition<HTMLButtonElement, HTMLDivElement>(moreOpen, {
+    side: 'bottom',
+    align: 'start',
+    offset: 6,
+  })
+  useDismiss(moreOpen, [moreAnchorRef, moreFloatingRef], () => setMoreOpen(false))
   const activeUser = users.find((user) => user.id === activeUserId)
   const sessions = useChatStore((state) => state.sessions)
   const activeId = useChatStore((state) => state.activeId)
@@ -604,6 +632,30 @@ export const Sider = ({ mobile = false, collapsed = false }: { mobile?: boolean;
     }
   }
 
+  const exportSelectedSessionsDatabase = async (format: 'zip' | 'db') => {
+    const ids = selectedVisibleKeys.map((key) => key.slice(2))
+    if (ids.length === 0 || exportingSelected) {
+      return
+    }
+    setExportingSelected(true)
+    try {
+      const blob = await exportData({ scope: 'sessions', format, sessionIds: ids })
+      const stamp = new Date()
+        .toISOString()
+        .replace(/[-:TZ.]/g, '')
+        .slice(0, 14)
+      downloadBlob(`alongAIChat-sessions-${stamp}.${format}`, blob)
+    } catch (error) {
+      showToast({
+        key: 'historyExportFailed',
+        params: { message: error instanceof Error ? error.message : String(error) },
+        type: 'error',
+      })
+    } finally {
+      setExportingSelected(false)
+    }
+  }
+
   const buildMultiDeletePlan = (): MultiDeletePlan => {
     const groupIds = new Set<string>()
     for (const group of chatGroups) {
@@ -947,6 +999,20 @@ export const Sider = ({ mobile = false, collapsed = false }: { mobile?: boolean;
       disabled: exportingSelected,
       onSelect: () => void exportSelectedSessions(),
     },
+    {
+      key: 'exportDatabaseZip',
+      label: t('multiSelectExportDbZip'),
+      icon: <IconDatabaseOutline16 />,
+      disabled: exportingSelected,
+      onSelect: () => void exportSelectedSessionsDatabase('zip'),
+    },
+    {
+      key: 'exportDatabaseFile',
+      label: t('multiSelectExportDbFile'),
+      icon: <IconDatabaseOutline16 />,
+      disabled: exportingSelected,
+      onSelect: () => void exportSelectedSessionsDatabase('db'),
+    },
   ]
 
   const viewOptions: MenuOption[] = [
@@ -1261,13 +1327,12 @@ export const Sider = ({ mobile = false, collapsed = false }: { mobile?: boolean;
         </span>
         {t('newChat')}
       </button>
+      {isAdmin ? (
       <div className={styles.featureList}>
         {(
           [
+            { id: 'deepseek', icon: <IconCubeOutline16 />, label: t('navDeepseek') },
             { id: 'ollama', icon: <IconCpuOutline16 />, label: t('navOllama') },
-            { id: 'users', icon: <IconUsersOutline16 />, label: t('navUsers') },
-            { id: 'stats', icon: <IconChartOutline16 />, label: t('navStats') },
-            { id: 'backend', icon: <IconTerminalOutline16 />, label: t('navBackend') },
           ] as const
         ).map((item) => (
           <button
@@ -1283,7 +1348,52 @@ export const Sider = ({ mobile = false, collapsed = false }: { mobile?: boolean;
             <span className={styles.featureLabel}>{item.label}</span>
           </button>
         ))}
+        <button
+          ref={moreAnchorRef}
+          type="button"
+          aria-haspopup="menu"
+          aria-expanded={moreOpen}
+          className={clsx(styles.featureItem, moreActive && styles.featureItemActive)}
+          onClick={() => setMoreOpen((value) => !value)}
+        >
+          <span className={styles.featureIcon}>
+            <IconGridOutline16 />
+          </span>
+          <span className={styles.featureLabel}>{t('navMore')}</span>
+        </button>
+        {moreOpen
+          ? createPortal(
+              <div
+                ref={moreFloatingRef}
+                className={styles.moreMenu}
+                role="menu"
+                style={morePosition ?? { top: 0, left: 0, visibility: 'hidden' }}
+              >
+                {moreItems.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="menuitem"
+                    className={clsx(
+                      styles.moreMenuItem,
+                      view === item.id && styles.moreMenuItemActive
+                    )}
+                    onClick={() => {
+                      setView(item.id)
+                      setMoreOpen(false)
+                      closeMobileSider()
+                    }}
+                  >
+                    <span className={styles.moreMenuIcon}>{item.icon}</span>
+                    <span>{item.label}</span>
+                  </button>
+                ))}
+              </div>,
+              document.body
+            )
+          : null}
       </div>
+      ) : null}
       <div className={styles.sessionArea}>
         <div className={clsx(styles.areaHeader, searchOpen && styles.areaHeaderSearching)}>
           {searchOpen ? (
@@ -1417,6 +1527,7 @@ export const Sider = ({ mobile = false, collapsed = false }: { mobile?: boolean;
       </div>
       <div className={styles.bottom}>
         <div className={styles.userSwitchWrap}>
+          {authLocal ? (
           <button
             type="button"
             className={styles.userSwitch}
@@ -1433,7 +1544,25 @@ export const Sider = ({ mobile = false, collapsed = false }: { mobile?: boolean;
               <IconChevronDownOutline14 />
             </span>
           </button>
-          {userPopOpen ? (
+          ) : (
+            <button
+              type="button"
+              className={styles.userSwitch}
+              title={t('authLogout')}
+              onClick={() => {
+                void logoutSession()
+                  .catch(() => {})
+                  .finally(() => window.location.reload())
+              }}
+            >
+              <span className={styles.userAvatar} aria-hidden="true">
+                {Array.from(authName || activeUser?.name || '?')[0] ?? '?'}
+              </span>
+              <span className={styles.userName}>{authName || activeUser?.name || t('usersDefaultName')}</span>
+              <span className={styles.userLogout}>{t('authLogout')}</span>
+            </button>
+          )}
+          {authLocal && userPopOpen ? (
             <>
               <div className={styles.userPopMask} onClick={() => setUserPopOpen(false)} />
               <div className={styles.userPop} role="menu">

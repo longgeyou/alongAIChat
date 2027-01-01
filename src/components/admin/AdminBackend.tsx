@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import clsx from 'clsx'
 import { useTranslate } from '../../i18n/index.js'
-import { BACKEND_ORIGIN, apiFetch, apiJson, errorText } from '../../services/backend.js'
+import { apiFetch, errorText } from '../../services/backend.js'
 import { Button } from '../base/Button.js'
 import {
   IconCpuOutline16,
@@ -15,10 +15,10 @@ import {
   StateCard,
   StatCard,
   formatBytes,
-  formatRelative,
   formatUptime,
 } from './AdminCommon.js'
 import { useLocale } from './useLocale.js'
+import { AdminAttachments } from './AdminAttachments.js'
 import styles from './Admin.module.css'
 
 type SystemStatus = {
@@ -57,7 +57,6 @@ export const AdminBackend = ({ siderCollapsed = false }: { siderCollapsed?: bool
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [autoRefresh, setAutoRefresh] = useState(true)
-  const [backingUp, setBackingUp] = useState(false)
 
   const loadLogs = useCallback(async () => {
     try {
@@ -100,33 +99,6 @@ export const AdminBackend = ({ siderCollapsed = false }: { siderCollapsed?: bool
     return () => window.clearInterval(timer)
   }, [autoRefresh, loadLogs])
 
-  const runBackup = async () => {
-    if (backingUp) {
-      return
-    }
-    setBackingUp(true)
-    try {
-      await apiJson('POST', '/api/system/backup')
-      await loadAll()
-    } catch (backupError) {
-      setError(errorText(backupError))
-    } finally {
-      setBackingUp(false)
-    }
-  }
-
-  const downloadLatestBackup = () => {
-    if (!status?.backup.latest) {
-      return
-    }
-    const link = document.createElement('a')
-    link.href = `${BACKEND_ORIGIN}/api/system/backup/latest`
-    link.download = status.backup.latest.name
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-  }
-
   const downloadLogs = () => {
     const text = [...logs]
       .reverse()
@@ -141,7 +113,6 @@ export const AdminBackend = ({ siderCollapsed = false }: { siderCollapsed?: bool
     window.setTimeout(() => URL.revokeObjectURL(url), 10_000)
   }
 
-  const latestBackup = status?.backup.latest ?? null
   const levelClass = (level: string) =>
     level === 'ERROR' ? styles.lvlError : level === 'WARN' || level === 'WARNING' ? styles.lvlWarn : styles.lvlInfo
 
@@ -158,15 +129,6 @@ export const AdminBackend = ({ siderCollapsed = false }: { siderCollapsed?: bool
               <button type="button" className={styles.btn} onClick={() => void loadAll()}>
                 <IconRefreshOutline16 />
                 {t('ollamaRefresh')}
-              </button>
-              <button
-                type="button"
-                className={`${styles.btn} ${styles.btnPrimary}`}
-                disabled={backingUp}
-                onClick={() => void runBackup()}
-              >
-                <IconDatabaseOutline16 />
-                {t('backendBackupNow')}
               </button>
             </>
           }
@@ -231,52 +193,7 @@ export const AdminBackend = ({ siderCollapsed = false }: { siderCollapsed?: bool
               />
             </div>
 
-            <div className={`${styles.card} ${styles.backupCard}`}>
-              <div className={styles.backupInfo}>
-                <div>
-                  <div className={styles.miniStatK}>{t('backendDbSize')}</div>
-                  <div className={styles.miniStatV}>{formatBytes(status.database.size)}</div>
-                </div>
-                <div>
-                  <div className={styles.miniStatK}>{t('backendAttachments')}</div>
-                  <div className={styles.miniStatV}>
-                    {t('backendAttachmentsValue', {
-                      count: status.attachments.count,
-                      size: formatBytes(status.attachments.bytes),
-                    })}
-                  </div>
-                </div>
-                <div>
-                  <div className={styles.miniStatK}>{t('backendLastBackup')}</div>
-                  <div className={styles.miniStatV}>
-                    {latestBackup ? formatRelative(latestBackup.createdAt, locale) : t('backendNoBackup')}
-                  </div>
-                </div>
-                <div>
-                  <div className={styles.miniStatK}>{t('backendBackupCount')}</div>
-                  <div className={styles.miniStatV}>{t('backendBackupCountValue', { count: status.backup.count })}</div>
-                </div>
-              </div>
-              <div className={styles.backupActions}>
-                <button
-                  type="button"
-                  className={`${styles.btn} ${styles.btnPrimary}`}
-                  disabled={backingUp}
-                  onClick={() => void runBackup()}
-                >
-                  <IconDatabaseOutline16 />
-                  {t('backendBackupNow')}
-                </button>
-                <button
-                  type="button"
-                  className={styles.btn}
-                  disabled={!latestBackup}
-                  onClick={downloadLatestBackup}
-                >
-                  {t('backendDownloadLatest')}
-                </button>
-              </div>
-            </div>
+            <AdminAttachments />
 
             <div className={`${styles.grid2} ${styles.grid2Wide}`}>
               <div className={`${styles.card} ${styles.cardPad}`}>

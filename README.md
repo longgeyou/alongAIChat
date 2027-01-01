@@ -18,7 +18,11 @@ A local-first AI chat workbench that talks to both the **DeepSeek cloud API** an
 - **Four admin pages**: Ollama local, users, stats, backend (status / config / logs / backup download).
 - **Local user spaces**: no password or login, only data isolation; each user has separate sessions, groups, files and view settings.
 - **Themes**: light / dark / pixel / cyber / system; brand color derived from the chosen icon (elegant cat + 7 fruits); fonts: default / LXGW WenKai / STKaiti / Microsoft YaHei; Chinese and English UI.
-- **Windows desktop launcher**: tray-resident manager to start / stop the server, pick a port, and open the browser as a chosen user.
+- **Windows desktop launcher**: tray-resident manager to start / restart / stop the server, pick a port, and open the browser as a chosen user.
+- **Users and LAN access**: default `admin` account (administrator, cannot be deleted); local `127.0.0.1` access needs no login; enable LAN access in Users (auto-detected interfaces, custom port) — LAN devices must sign in with username and password, members can only chat, admin pages are restricted to administrators.
+- **DeepSeek Model page**: standalone page to set the API key (encrypted in the database) and enable / disable cloud models.
+- **Data and attachment management**: export databases / packages (all or per user, ZIP or `.db`), import, and manage backups (download / delete / restore); attachment manager in Backend (per-user, single / batch / clear); multi-select chats can be exported as a database (ZIP or `.db`).
+- **Ollama web search**: built-in keyless search (Bing / DuckDuckGo scraping) with a `web_fetch` tool, toggled on the Ollama page; streaming timeouts and upstream errors now terminate replies instead of hanging.
 
 ## Project layout
 
@@ -26,7 +30,7 @@ A local-first AI chat workbench that talks to both the **DeepSeek cloud API** an
 main.py                # Backend entry (FastAPI, serves dist/)
 backend/               # Python backend: SQLite layer, DeepSeek proxy, Ollama adapter, file reader, stats, system
 src/                   # Frontend source (React + TypeScript + rspack, CSS Modules + theme tokens)
-scripts/               # Desktop launcher (launcher.py) and icon assets
+scripts/               # Desktop launcher (launcher.py), icon assets and one-click release script build_release.ps1
 docs/                  # Design documents
 tests/                 # Backend smoke tests (pytest)
 开启服务器.bat          # One-click start script for Windows (installs Python deps on first run)
@@ -76,6 +80,16 @@ Common commands:
 | `python main.py -p 8010 --no-browser` | Custom port, no browser window |
 | `python -m pytest tests -q` | Run backend smoke tests |
 
+## Release build (v0.0.1)
+
+Run the one-click script to produce a Python-free release package:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/build_release.ps1
+```
+
+Outputs `release/alongAIChat-v0.0.1-win64/` and `release/alongAIChat-v0.0.1-win64.zip` (plus `.sha256`), containing `alongAIChat-server.exe`, `后端管理器.exe`, `dist/` and docs. Keep them in the same folder; data and logs are created next to the executables.
+
 ## Windows desktop launcher
 
 Source: `scripts/launcher.py` (tkinter UI + pystray tray). Build a single-file exe with PyInstaller:
@@ -119,8 +133,8 @@ Copy `scripts/dist/后端管理器.exe` to the project root or Desktop (about 32
 
 ## Known limitations
 
-- Intended for local single-machine use; remote/public hosting and multi-device sync are not implemented yet.
-- Ollama local models support the file-reading tool only; web search is not implemented yet.
+- Primarily for local use; optional LAN access (username/password login over plain HTTP; no HTTPS or public hosting yet).
+- Ollama local models support file reading and built-in keyless web search (no third-party search API).
 - The desktop launcher is Windows-only; starting/stopping Ollama requires the local `ollama` command and a localhost URL.
 - Timing stats (total time / TTFT / TPS) count only finished replies with valid usage; local models use Ollama's reported `eval_duration`.
 

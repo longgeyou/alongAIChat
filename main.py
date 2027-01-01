@@ -1,8 +1,13 @@
-"""本地服务启动入口：python main.py [-p 8000] [--no-browser]"""
+"""本地服务启动入口：python main.py [-H 0.0.0.0] [-p 8000] [--no-browser]
+
+未启用局域网访问时默认只监听 127.0.0.1；启用后监听所有网卡（0.0.0.0），
+端口以【用户管理 → 局域网访问】中的配置为准，本机 127.0.0.1 免登录、局域网访问需登录。
+"""
 from __future__ import annotations
 
 import argparse
 import os
+import sys
 import threading
 import time
 import webbrowser
@@ -23,20 +28,45 @@ def open_browser_later(url: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="启动本地聊天后端并托管前端")
-    parser.add_argument("-H", "--host", default=os.environ.get("CHAT_DEMO_HOST", "127.0.0.1"))
-    parser.add_argument("-p", "--port", type=int, default=int(os.environ.get("CHAT_DEMO_PORT", "8000")))
+    parser.add_argument("-H", "--host", default=None, help="监听地址（未启用局域网时默认 127.0.0.1）")
+    parser.add_argument("-p", "--port", type=int, default=None, help="监听端口（未启用局域网时默认 8000）")
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args()
-    os.environ["CHAT_DEMO_HOST"] = args.host
-    os.environ["CHAT_DEMO_PORT"] = str(args.port)
 
-    root = os.path.dirname(os.path.abspath(__file__))
+    if getattr(sys, "frozen", False):
+        root = os.path.dirname(os.path.abspath(sys.executable))
+    else:
+        root = os.path.dirname(os.path.abspath(__file__))
     os.chdir(root)
-    url = f"http://{args.host}:{args.port}"
+    from backend import config, db, settings_store
+
+    config.ensure_dirs()
+    db.init_db()
+    try:
+        lan = settings_store.get_lan_config()
+    except Exception:
+        lan = {"enabled": False, "host": "", "port": 8000}
+
+    if lan.get("enabled"):
+        # 启用局域网：监听所有网卡，保证本机 127.0.0.1 与局域网地址同时可用；端口以页面配置为准
+        host = "0.0.0.0"
+        port = int(lan.get("port") or 8000)
+        lan_host = lan.get("host") or "<本机IP>"
+        display = f"http://{lan_host}:{port}（局域网访问需登录） · 本机 http://127.0.0.1:{port}"
+    else:
+        host = args.host or os.environ.get("CHAT_DEMO_HOST") or "127.0.0.1"
+        port = args.port or int(os.environ.get("CHAT_DEMO_PORT", "8000"))
+        display = f"http://{host}:{port}"
+
+    os.environ["CHAT_DEMO_HOST"] = host
+    os.environ["CHAT_DEMO_PORT"] = str(port)
+    local_url = f"http://127.0.0.1:{port}"
     if not args.no_browser:
-        open_browser_later(url)
-    print(f"bosimaoyou 本地服务：{url}")
-    uvicorn.run("backend.app:app", host=args.host, port=args.port, log_level="info", access_log=False)
+        open_browser_later(local_url)
+    print(f"alongAIChat 本地服务：{display}")
+    from backend.app import app as fastapi_app
+
+    uvicorn.run(fastapi_app, host=host, port=port, log_level="info", access_log=False)
 
 
 if __name__ == "__main__":

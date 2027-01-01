@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import socket
 import logging.handlers
 import uuid
 from contextlib import asynccontextmanager
@@ -13,7 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import chat, config, db, deepseek, files, ollama, settings_store, stats, system, users
+from . import auth, chat, config, data_manage, db, deepseek, files, ollama, settings_store, stats, system, users
 from .users import UserError
 
 
@@ -55,12 +57,36 @@ async def lifespan(_app: FastAPI):
     config.ensure_dirs()
     db.init_db()
     users.ensure_default_user()
-    port = __import__("os").environ.get("CHAT_DEMO_PORT", "8000")
-    logger.info("服务启动 · http://127.0.0.1:%s", port)
+    port = os.environ.get("CHAT_DEMO_PORT", "8000")
+    host = os.environ.get("CHAT_DEMO_HOST", "127.0.0.1")
+    logger.info("服务启动 · http://%s:%s", host, port)
+    if settings_store.get_lan_config().get("enabled"):
+        logger.info("局域网访问已启用：局域网设备需使用用户名和密码登录，本机 127.0.0.1 免登录")
     yield
 
 
-app = FastAPI(title="bosimaoyou local backend", version=config.APP_VERSION, lifespan=lifespan)
+app = FastAPI(title="alongAIChat local backend", version=config.APP_VERSION, lifespan=lifespan)
+
+
+@app.middleware("http")
+async def auth_middleware(request: Request, call_next):
+    """本机免登录；局域网请求必须登录，并按角色限制管理功能。"""
+    if not request.url.path.startswith("/api/"):
+        return await call_next(request)
+    identity, error_response = auth.authenticate(request)
+    if error_response is not None:
+        return error_response
+    request.state.auth = identity
+    token_cv = None
+    if identity is not None and not identity["local"]:
+        token_cv = settings_store.set_scoped_user(identity["userId"])
+    try:
+        return await call_next(request)
+    finally:
+        if token_cv is not None:
+            settings_store.reset_scoped_user(token_cv)
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origin_regex=r"https?://(localhost|127\.0\.0\.1)(:\d+)?",
@@ -88,15 +114,30 @@ async def health() -> dict[str, Any]:
 
 
 @app.get("/api/bootstrap")
-async def bootstrap() -> dict[str, Any]:
+async def bootstrap(request: Request) -> dict[str, Any]:
     user_id = settings_store.get_active_user_id()
+    auth_info = getattr(request.state, "auth", None) or {
+        "local": False,
+        "role": "member",
+        "userId": user_id,
+        "name": "",
+    }
+    is_admin = bool(auth_info.get("local") or auth_info.get("role") == "admin")
     user_list = users.list_users()
+    if not is_admin:
+        user_list = [item for item in user_list if item["id"] == user_id]
     active = next((item for item in user_list if item["id"] == user_id), None)
     with db.db() as conn:
         row = conn.execute("SELECT value FROM meta WHERE key = 'local_migrated'").fetchone()
         needs_migration = (row["value"] if row else None) != "1"
     return {
         "version": config.APP_VERSION,
+        "auth": {
+            "local": bool(auth_info.get("local")),
+            "role": auth_info.get("role", "member"),
+            "userId": auth_info.get("userId", user_id),
+            "name": auth_info.get("name", ""),
+        },
         "activeUserId": user_id,
         "activeUser": active,
         "users": user_list,
@@ -153,7 +194,22 @@ async def post_user(request: Request) -> Any:
     body = await read_json(request)
     if body is None:
         return error("请求体格式错误")
-    return users.create_user(str(body.get("name") or ""))
+    role = str(body.get("role") or "member")
+    password = body.get("password")
+    return users.create_user(
+        str(body.get("name") or ""),
+        role=role,
+        password=str(password) if isinstance(password, str) and password else None,
+    )
+
+
+@app.post("/api/users/{user_id}/password")
+async def post_user_password(user_id: str, request: Request) -> Any:
+    body = await read_json(request)
+    if body is None:
+        return error("请求体格式错误")
+    users.set_user_password(user_id, str(body.get("password") or ""))
+    return {"ok": True}
 
 
 @app.patch("/api/users/{user_id}")
@@ -174,6 +230,72 @@ async def delete_user(user_id: str) -> Any:
 async def activate_user(user_id: str) -> Any:
     active = users.activate_user(user_id)
     return {"ok": True, "activeUser": active, "activeUserId": user_id}
+
+
+# ---------------- 局域网访问设置 ----------------
+
+
+def _ipv4_interfaces() -> list[dict[str, str]]:
+    addresses: set[str] = set()
+    try:
+        hostname = socket.gethostname()
+        for info in socket.getaddrinfo(hostname, None, socket.AF_INET):
+            address = info[4][0]
+            if isinstance(address, str):
+                addresses.add(address)
+    except OSError:
+        pass
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sock.connect(("8.8.8.8", 80))
+            addresses.add(sock.getsockname()[0])
+        finally:
+            sock.close()
+    except OSError:
+        pass
+    return [
+        {"address": ip, "label": ip}
+        for ip in sorted(addresses)
+        if not ip.startswith("127.") and ip != "0.0.0.0"
+    ]
+
+
+@app.get("/api/lan")
+async def get_lan() -> dict[str, Any]:
+    return {
+        "config": settings_store.get_lan_config(),
+        "interfaces": _ipv4_interfaces(),
+        "current": {
+            "host": os.environ.get("CHAT_DEMO_HOST", "127.0.0.1"),
+            "port": int(os.environ.get("CHAT_DEMO_PORT", "8000")),
+        },
+    }
+
+
+@app.put("/api/lan")
+async def put_lan(request: Request) -> Any:
+    body = await read_json(request)
+    if body is None:
+        return error("请求体格式错误")
+    enabled = body.get("enabled") if isinstance(body.get("enabled"), bool) else None
+    host = body.get("host") if isinstance(body.get("host"), str) else None
+    port_raw = body.get("port")
+    port: int | None = None
+    if port_raw is not None:
+        try:
+            port = int(port_raw)
+        except (TypeError, ValueError):
+            return error("端口格式错误")
+    try:
+        saved = settings_store.set_lan_config(enabled=enabled, host=host, port=port)
+    except ValueError as exc:
+        return error(str(exc))
+    return {
+        "config": saved,
+        "interfaces": _ipv4_interfaces(),
+        "restartRequired": True,
+    }
 
 
 # ---------------- 分组与侧栏布局 ----------------
@@ -392,6 +514,9 @@ async def get_stats(days: int = 30) -> dict[str, Any]:
 app.include_router(deepseek.router)
 app.include_router(ollama.router)
 app.include_router(system.router)
+app.include_router(auth.router)
+app.include_router(data_manage.data_router)
+app.include_router(data_manage.attach_router)
 
 
 # ---------------- 前端静态文件 ----------------

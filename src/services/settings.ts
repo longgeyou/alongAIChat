@@ -79,6 +79,8 @@ export type Settings = {
   ollamaDisabled: boolean
   /** Ollama 文件读取工具是否启用 */
   ollamaFileToolEnabled: boolean
+  /** DeepSeek 云端模型是否已禁用（由后端 deepseek 配置统一控制） */
+  deepseekDisabled: boolean
 }
 
 export const MAX_TOKENS_LIMIT = 393216
@@ -120,6 +122,7 @@ const defaultSettings = (): Settings => ({
   ollamaThink: false,
   ollamaDisabled: false,
   ollamaFileToolEnabled: true,
+  deepseekDisabled: false,
 })
 
 export const useSettings = create<Settings>(() => defaultSettings())
@@ -153,7 +156,7 @@ const persist = (partial: Partial<Record<keyof Settings, unknown>>) => {
 /** 用后端 bootstrap / settings 返回的数据填充设置状态。 */
 export const hydrateSettings = (
   input: Record<string, unknown> | undefined,
-  deepseek?: { configured: boolean; keyMasked: string },
+  deepseek?: { configured: boolean; keyMasked: string; disabled?: boolean },
   ollama?: { disabled?: boolean; fileToolEnabled?: boolean }
 ) => {
   const base = defaultSettings()
@@ -235,14 +238,18 @@ export const hydrateSettings = (
       next.ollamaThink = data.ollamaThink
     }
   }
-  if (deepseek) {
-    next.apiKey = deepseek.configured ? deepseek.keyMasked || '*'.repeat(8) : null
-  }
   if (ollama) {
     next.ollamaDisabled = ollama.disabled === true
     next.ollamaFileToolEnabled = ollama.fileToolEnabled !== false
     if (next.ollamaDisabled && next.provider === 'ollama') {
       next.provider = 'deepseek'
+    }
+  }
+  if (deepseek) {
+    next.apiKey = deepseek.configured ? deepseek.keyMasked || '*'.repeat(8) : null
+    next.deepseekDisabled = deepseek.disabled === true
+    if (next.deepseekDisabled && next.provider === 'deepseek' && !next.ollamaDisabled) {
+      next.provider = 'ollama'
     }
   }
   useSettings.setState(next)
@@ -291,11 +298,28 @@ export const setProvider = (provider: ModelProvider) => {
   if (provider !== 'deepseek' && provider !== 'ollama') {
     return
   }
-  if (provider === 'ollama' && useSettings.getState().ollamaDisabled) {
+  const state = useSettings.getState()
+  if (provider === 'ollama' && state.ollamaDisabled) {
+    return
+  }
+  if (provider === 'deepseek' && state.deepseekDisabled) {
     return
   }
   useSettings.setState({ provider })
   persist({ provider })
+}
+
+/** 切换 DeepSeek 云端模型禁用状态；禁用时若当前用 DeepSeek 且 Ollama 可用则回退到 Ollama。 */
+export const setDeepseekDisabled = (deepseekDisabled: boolean) => {
+  const current = useSettings.getState()
+  const fallback = deepseekDisabled && current.provider === 'deepseek' && !current.ollamaDisabled
+  useSettings.setState({
+    deepseekDisabled,
+    ...(fallback ? { provider: 'ollama' as const } : {}),
+  })
+  if (fallback) {
+    persist({ provider: 'ollama' })
+  }
 }
 
 /** 切换 Ollama 文件读取工具（持久化由后端 ollama 配置负责）。 */

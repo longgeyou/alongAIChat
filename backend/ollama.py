@@ -17,12 +17,13 @@ import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from . import file_reader, files, settings_store
+from . import file_reader, files, settings_store, web_search
 
 router = APIRouter(prefix="/api/ollama", tags=["ollama"])
 
 SHORT_TIMEOUT = httpx.Timeout(connect=2.5, read=6.0, write=5.0, pool=3.0)
 STREAM_TIMEOUT = httpx.Timeout(connect=5.0, read=None, write=30.0, pool=5.0)
+CHAT_TIMEOUT = httpx.Timeout(connect=5.0, read=120.0, write=30.0, pool=5.0)
 LOAD_TIMEOUT = httpx.Timeout(connect=5.0, read=900.0, write=20.0, pool=5.0)
 
 # 由后端启动的 `ollama serve` 进程（用于停止服务）
@@ -244,11 +245,15 @@ async def put_config(request: Request) -> Any:
     file_tool_enabled = (
         body.get("fileToolEnabled") if isinstance(body.get("fileToolEnabled"), bool) else None
     )
+    web_search_enabled = (
+        body.get("webSearchEnabled") if isinstance(body.get("webSearchEnabled"), bool) else None
+    )
     return settings_store.set_ollama_config(
         base_url=base_url,
         keep_alive=keep_alive,
         disabled=disabled,
         file_tool_enabled=file_tool_enabled,
+        web_search_enabled=web_search_enabled,
     )
 
 
@@ -265,6 +270,7 @@ async def overview() -> dict[str, Any]:
         "running": [],
         "keepAlive": conf["keepAlive"],
         "fileToolEnabled": bool(conf.get("fileToolEnabled", True)),
+        "webSearchEnabled": bool(conf.get("webSearchEnabled", False)),
         "defaults": dict(settings_store.OLLAMA_DEFAULT_MODEL_SETTINGS),
         "error": None,
     }
@@ -658,12 +664,19 @@ def _prepare_chat_messages(
     return cleaned, file_map, all_files
 
 
+WEB_SEARCH_INSTRUCTION = (
+    "当问题需要最新信息、实时数据或你不确定的事实时，请调用 web_search 工具搜索互联网；"
+    "如需查看某个搜索结果的详细内容，可再调用 web_fetch 打开对应链接。回答中请附上参考链接。"
+)
+
+
 def _build_upstream_messages(
     cleaned: list[dict[str, Any]],
     all_files: list[dict[str, Any]],
     supports_vision: bool,
     use_tools: bool,
     num_ctx: int,
+    web_search_enabled: bool = False,
 ) -> list[dict[str, Any]]:
     messages: list[dict[str, Any]] = []
     for item in cleaned:
@@ -690,12 +703,16 @@ def _build_upstream_messages(
         messages.append(message)
 
     if not all_files:
+        if use_tools and web_search_enabled:
+            messages.insert(0, {"role": "system", "content": WEB_SEARCH_INSTRUCTION})
         return messages
 
     if use_tools:
         instructions = [
             "当用户的问题涉及上传的文件时，请先调用 read_file 工具读取对应文件内容，再根据读取到的内容回答，不要凭空猜测文件内容。"
         ]
+        if web_search_enabled:
+            instructions.append(WEB_SEARCH_INSTRUCTION)
         if supports_vision and any(
             _safe_kind(info) == "image" for info in all_files
         ):
@@ -847,6 +864,94 @@ def _make_file_tool_executor(file_map: dict[str, dict[str, Any]], num_ctx: int):
     return execute
 
 
+def _web_search_tool_definitions() -> list[dict[str, Any]]:
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": "web_search",
+                "description": (
+                    "搜索互联网，返回若干条搜索结果的标题、链接与摘要。"
+                    "当问题需要最新信息、实时数据或不确定的事实时使用。"
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string", "description": "搜索关键词"},
+                        "limit": {
+                            "type": "integer",
+                            "description": "可选，返回结果条数，默认 5，最大 8",
+                        },
+                    },
+                    "required": ["query"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "web_fetch",
+                "description": "打开一个网页链接并提取正文文本，用于阅读搜索结果中的具体页面。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "url": {"type": "string", "description": "要读取的网页地址（http 或 https）"},
+                        "max_chars": {
+                            "type": "integer",
+                            "description": "可选，最多读取的字符数，默认 4000，最大 8000",
+                        },
+                    },
+                    "required": ["url"],
+                },
+            },
+        },
+    ]
+
+
+async def _execute_web_tool(tool_name: str, arguments: Any, num_ctx: int) -> str:
+    """执行联网搜索 / 网页抓取工具，返回给模型阅读的文本结果。"""
+    if not isinstance(arguments, dict):
+        arguments = {}
+    page_limit = max(1000, min(web_search.MAX_FETCH_CHARS, int(max(1, num_ctx) * 0.6)))
+    if tool_name == "web_search":
+        query = arguments.get("query") or arguments.get("q")
+        if not isinstance(query, str) or not query.strip():
+            return "web_search 缺少 query 参数。"
+        try:
+            limit = int(arguments.get("limit", web_search.DEFAULT_RESULTS))
+        except (TypeError, ValueError):
+            limit = web_search.DEFAULT_RESULTS
+        try:
+            results = await web_search.search_web(query.strip(), limit)
+        except Exception as error:  # 网络与服务异常都以文本反馈给模型
+            return f"联网搜索失败：{error}"
+        if not results:
+            return "没有找到相关搜索结果。"
+        lines = [f"以下是「{query.strip()}」的搜索结果："]
+        for index, item in enumerate(results, 1):
+            lines.append(
+                f"{index}. {item.get('title', '')}\n   {item.get('url', '')}\n   {item.get('snippet', '')}"
+            )
+        return "\n".join(lines)
+    if tool_name == "web_fetch":
+        url = arguments.get("url")
+        if not isinstance(url, str) or not url.strip():
+            return "web_fetch 缺少 url 参数。"
+        try:
+            requested = int(arguments.get("max_chars", 4000))
+        except (TypeError, ValueError):
+            requested = 4000
+        limit = max(500, min(page_limit, requested))
+        try:
+            title, text = await web_search.fetch_page(url.strip(), limit)
+        except Exception as error:
+            return f"打开网页失败：{error}"
+        if not text.strip():
+            return f"网页《{url.strip()}》没有可提取的正文内容。"
+        return f"网页标题：{title or url.strip()}\n网页地址：{url.strip()}\n正文内容：\n{text}"
+    return f"未知或不可用的工具：{tool_name}"
+
+
 def _parse_tool_call(raw_call: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
     function = raw_call.get("function")
     if not isinstance(function, dict):
@@ -881,6 +986,7 @@ async def chat(request: Request) -> Any:
     model_name = model.strip()
     model_settings = settings_store.get_ollama_model_settings(model_name)
     file_tool_enabled = bool(conf.get("fileToolEnabled", True))
+    web_search_enabled = bool(conf.get("webSearchEnabled", False))
 
     try:
         user_id = settings_store.get_active_user_id()
@@ -920,19 +1026,29 @@ async def chat(request: Request) -> Any:
     cleaned_options["num_ctx"] = model_settings["numCtx"]
     think = body.get("think")
 
-    client = httpx.AsyncClient(timeout=STREAM_TIMEOUT)
+    client = httpx.AsyncClient(timeout=CHAT_TIMEOUT)
     capabilities: set[str] | None = set()
-    if all_files:
+    if all_files or web_search_enabled:
         capabilities = await _get_model_capabilities(client, conf["baseUrl"], model_name)
-    supports_tools = bool(all_files) and capabilities is not None and "tools" in capabilities
+    supports_tools = (
+        bool(all_files or web_search_enabled)
+        and capabilities is not None
+        and "tools" in capabilities
+    )
     supports_vision = capabilities is not None and "vision" in capabilities
+    web_tools_on = bool(web_search_enabled and supports_tools)
     num_ctx = model_settings["numCtx"]
 
     def build_upstream(use_tools: bool) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         chat_messages = _build_upstream_messages(
-            cleaned, all_files, supports_vision, use_tools, num_ctx
+            cleaned, all_files, supports_vision, use_tools, num_ctx, web_tools_on
         )
-        tool_defs = [_file_tool_definition(all_files)] if use_tools else []
+        tool_defs: list[dict[str, Any]] = []
+        if use_tools:
+            if all_files:
+                tool_defs.append(_file_tool_definition(all_files))
+            if web_tools_on:
+                tool_defs.extend(_web_search_tool_definitions())
         return chat_messages, tool_defs
 
     chat_messages, tool_defs = build_upstream(supports_tools)
@@ -1087,67 +1203,79 @@ async def chat(request: Request) -> Any:
                 round_input_tokens: int | None = None
                 round_done_reason = "stop"
 
-                async for line in current_upstream.aiter_lines():
-                    if not line.strip():
-                        continue
-                    try:
-                        chunk = json.loads(line)
-                    except ValueError:
-                        continue
-                    if not isinstance(chunk, dict):
-                        continue
-                    if isinstance(chunk.get("error"), str):
-                        yield _sse(
-                            "error",
-                            {"type": "error", "error": {"type": "api_error", "message": chunk["error"]}},
-                        )
-                        stopped = True
-                        break
-                    message = chunk.get("message") if isinstance(chunk.get("message"), dict) else {}
-                    thinking = message.get("thinking")
-                    if isinstance(thinking, str) and thinking:
-                        round_thinking.append(thinking)
-                        if open_type != "thinking":
-                            for event in start_block("thinking"):
-                                yield event
-                        yield _sse(
-                            "content_block_delta",
-                            {
-                                "type": "content_block_delta",
-                                "index": block_index,
-                                "delta": {"type": "thinking_delta", "thinking": thinking},
-                            },
-                        )
-                    content = message.get("content")
-                    if isinstance(content, str) and content:
-                        round_content.append(content)
-                        if open_type != "text":
-                            for event in start_block("text"):
-                                yield event
-                        yield _sse(
-                            "content_block_delta",
-                            {
-                                "type": "content_block_delta",
-                                "index": block_index,
-                                "delta": {"type": "text_delta", "text": content},
-                            },
-                        )
-                    raw_tool_calls = message.get("tool_calls")
-                    if isinstance(raw_tool_calls, list):
-                        for item in raw_tool_calls:
-                            if isinstance(item, dict):
-                                round_tool_calls.append(item)
-                    if chunk.get("done"):
-                        if isinstance(chunk.get("prompt_eval_count"), int):
-                            round_input_tokens = chunk["prompt_eval_count"]
-                        if isinstance(chunk.get("eval_count"), int):
-                            round_output_tokens = chunk["eval_count"]
-                        eval_duration = chunk.get("eval_duration")
-                        if isinstance(eval_duration, (int, float)) and eval_duration > 0:
-                            round_generation_ms = round(eval_duration / 1_000_000, 3)
-                        if chunk.get("done_reason") == "length":
-                            round_done_reason = "length"
+                stream_error: str | None = None
+                try:
+                    async for line in current_upstream.aiter_lines():
+                        if not line.strip():
+                            continue
+                        try:
+                            chunk = json.loads(line)
+                        except ValueError:
+                            continue
+                        if not isinstance(chunk, dict):
+                            continue
+                        if isinstance(chunk.get("error"), str):
+                            yield _sse(
+                                "error",
+                                {"type": "error", "error": {"type": "api_error", "message": chunk["error"]}},
+                            )
+                            stopped = True
+                            break
+                        message = chunk.get("message") if isinstance(chunk.get("message"), dict) else {}
+                        thinking = message.get("thinking")
+                        if isinstance(thinking, str) and thinking:
+                            round_thinking.append(thinking)
+                            if open_type != "thinking":
+                                for event in start_block("thinking"):
+                                    yield event
+                            yield _sse(
+                                "content_block_delta",
+                                {
+                                    "type": "content_block_delta",
+                                    "index": block_index,
+                                    "delta": {"type": "thinking_delta", "thinking": thinking},
+                                },
+                            )
+                        content = message.get("content")
+                        if isinstance(content, str) and content:
+                            round_content.append(content)
+                            if open_type != "text":
+                                for event in start_block("text"):
+                                    yield event
+                            yield _sse(
+                                "content_block_delta",
+                                {
+                                    "type": "content_block_delta",
+                                    "index": block_index,
+                                    "delta": {"type": "text_delta", "text": content},
+                                },
+                            )
+                        raw_tool_calls = message.get("tool_calls")
+                        if isinstance(raw_tool_calls, list):
+                            for item in raw_tool_calls:
+                                if isinstance(item, dict):
+                                    round_tool_calls.append(item)
+                        if chunk.get("done"):
+                            if isinstance(chunk.get("prompt_eval_count"), int):
+                                round_input_tokens = chunk["prompt_eval_count"]
+                            if isinstance(chunk.get("eval_count"), int):
+                                round_output_tokens = chunk["eval_count"]
+                            eval_duration = chunk.get("eval_duration")
+                            if isinstance(eval_duration, (int, float)) and eval_duration > 0:
+                                round_generation_ms = round(eval_duration / 1_000_000, 3)
+                            if chunk.get("done_reason") == "length":
+                                round_done_reason = "length"
 
+                except httpx.TimeoutException:
+                    stream_error = "模型响应超时（长时间没有新输出），已终止本次回答。"
+                except httpx.HTTPError as error:
+                    stream_error = f"与 Ollama 的连接中断：{error}"
+                if stream_error:
+                    yield _sse(
+                        "error",
+                        {"type": "error", "error": {"type": "api_error", "message": stream_error}},
+                    )
+                    stopped = True
                 await current_upstream.aclose()
                 current_upstream = None
                 if stopped:
@@ -1167,7 +1295,7 @@ async def chat(request: Request) -> Any:
                                 "type": "error",
                                 "error": {
                                     "type": "api_error",
-                                    "message": "文件读取工具调用次数过多，已停止本轮回答。",
+                                    "message": "工具调用次数过多，已停止本轮回答。",
                                 },
                             },
                         )
@@ -1194,6 +1322,8 @@ async def chat(request: Request) -> Any:
                         tool_name, tool_args = parsed_call
                         if tool_name == "read_file" and execute_tool is not None:
                             result = execute_tool(tool_args)
+                        elif tool_name in ("web_search", "web_fetch") and web_tools_on:
+                            result = await _execute_web_tool(tool_name, tool_args, num_ctx)
                         else:
                             result = f"未知或不可用的工具：{tool_name}"
                         current_messages.append(

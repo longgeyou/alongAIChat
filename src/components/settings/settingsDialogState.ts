@@ -1,8 +1,9 @@
 import { create } from 'zustand'
+import { useAppView } from '../../app/viewState.js'
 import { useSettings } from '../../services/settings.js'
 
-/** 设置弹窗的分组：通用设置 / 界面设置 / Token 计费 / 数据管理 */
-export type SettingsSection = 'general' | 'interface' | 'billing' | 'data'
+/** 设置弹窗的分组：通用设置 / 界面设置 / Token 计费 */
+export type SettingsSection = 'general' | 'interface' | 'billing'
 
 /** 设置弹窗：侧边栏底部、没有 API Key 时的操作与 401 提示都可以打开；section 为打开时选中的分组 */
 export const useSettingsDialog = create(() => ({
@@ -15,13 +16,17 @@ export const openSettings = (section: SettingsSection) =>
 
 export const closeSettings = () => useSettingsDialog.setState({ open: false })
 
-/** 没有 API Key 时打开设置并选中 API Key 所在的「数据管理」，返回是否已有 Key */
+/** 没有 API Key 时跳转到「DeepSeek 模型」页面设置 Key，返回是否已有 Key。 */
 export const ensureApiKey = () => {
   const state = useSettings.getState()
-  // 使用 Ollama 本地模型不需要 DeepSeek API Key
-  if (state.apiKey || (state.provider === 'ollama' && state.ollamaModel)) {
+  // 使用 Ollama 本地模型或已禁用 DeepSeek 时不需要 DeepSeek API Key
+  if (
+    state.apiKey ||
+    (state.provider === 'ollama' && state.ollamaModel) ||
+    state.deepseekDisabled
+  ) {
     return true
   }
-  openSettings('data')
+  useAppView.getState().setView('deepseek')
   return false
 }

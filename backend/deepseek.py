@@ -20,6 +20,10 @@ def _error(message: str, status: int = 502) -> JSONResponse:
     return JSONResponse(status_code=status, content={"error": {"type": "api_error", "message": message}})
 
 
+def _disabled_error() -> JSONResponse:
+    return _error("DeepSeek 云端模型已禁用，请先在「DeepSeek 模型」页面启用。", 403)
+
+
 def _auth_headers(api_key: str, beta: bool = False) -> dict[str, str]:
     headers = {"x-api-key": api_key, "Authorization": f"Bearer {api_key}"}
     if beta:
@@ -46,11 +50,22 @@ async def put_config(request: Request) -> Any:
     body = await request.json()
     if not isinstance(body, dict):
         return _error("请求体格式错误", 400)
+    disabled_value = body.get("disabled") if isinstance(body.get("disabled"), bool) else None
+    current = settings_store.get_deepseek_secret()
+    if current["disabled"]:
+        # 禁用时只允许重新启用，其余配置操作一律拒绝
+        if disabled_value is False:
+            return settings_store.set_deepseek_config(disabled=False)
+        if disabled_value is True:
+            return settings_store.get_deepseek_public()
+        return _disabled_error()
     api_key = body.get("apiKey") if "apiKey" in body else None
     if api_key is not None and not isinstance(api_key, str):
         return _error("API Key 格式错误", 400)
     base_url = body.get("baseUrl") if isinstance(body.get("baseUrl"), str) else None
-    return settings_store.set_deepseek_config(api_key=api_key, base_url=base_url)
+    return settings_store.set_deepseek_config(
+        api_key=api_key, base_url=base_url, disabled=disabled_value
+    )
 
 
 @router.post("/verify")
@@ -58,6 +73,8 @@ async def verify_key(request: Request) -> Any:
     body = await request.json() if await request.body() else {}
     candidate = body.get("apiKey") if isinstance(body, dict) else None
     secret = settings_store.get_deepseek_secret()
+    if secret["disabled"]:
+        return _disabled_error()
     api_key = candidate.strip() if isinstance(candidate, str) and candidate.strip() else secret["apiKey"]
     if not api_key:
         return _error("尚未配置 DeepSeek API Key", 400)
@@ -76,6 +93,8 @@ async def verify_key(request: Request) -> Any:
 @router.post("/anthropic/v1/messages")
 async def proxy_messages(request: Request) -> Response:
     secret = settings_store.get_deepseek_secret()
+    if secret["disabled"]:
+        return _disabled_error()
     if not secret["apiKey"]:
         return _error("尚未配置 DeepSeek API Key", 400)
     body = await request.body()
@@ -123,6 +142,8 @@ async def proxy_upload_file(
     file: UploadFile = File(...), purpose: str | None = Form(default=None)
 ) -> Any:
     secret = settings_store.get_deepseek_secret()
+    if secret["disabled"]:
+        return _disabled_error()
     if not secret["apiKey"]:
         return _error("尚未配置 DeepSeek API Key", 400)
     content = await file.read()
@@ -146,6 +167,8 @@ async def proxy_upload_file(
 @router.delete("/anthropic/v1/files/{file_id}")
 async def proxy_delete_file(file_id: str) -> Any:
     secret = settings_store.get_deepseek_secret()
+    if secret["disabled"]:
+        return _disabled_error()
     if not secret["apiKey"]:
         return _error("尚未配置 DeepSeek API Key", 400)
     try:
@@ -164,6 +187,8 @@ async def proxy_delete_file(file_id: str) -> Any:
 @router.post("/v1/tools/asr")
 async def proxy_asr(file: UploadFile = File(...)) -> Any:
     secret = settings_store.get_deepseek_secret()
+    if secret["disabled"]:
+        return _disabled_error()
     if not secret["apiKey"]:
         return _error("尚未配置 DeepSeek API Key", 400)
     content = await file.read()
@@ -184,6 +209,8 @@ async def proxy_asr(file: UploadFile = File(...)) -> Any:
 @router.post("/v1/tools/tts")
 async def proxy_tts(request: Request) -> Response:
     secret = settings_store.get_deepseek_secret()
+    if secret["disabled"]:
+        return _disabled_error()
     if not secret["apiKey"]:
         return _error("尚未配置 DeepSeek API Key", 400)
     body = await request.body()
