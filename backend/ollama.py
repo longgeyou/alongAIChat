@@ -678,8 +678,9 @@ def _prepare_chat_messages(
 
 
 WEB_SEARCH_INSTRUCTION = (
-    "当问题需要最新信息、实时数据或你不确定的事实时，请调用 web_search 工具搜索互联网；"
-    "如需查看某个搜索结果的详细内容，可再调用 web_fetch 打开对应链接。回答中请附上参考链接。"
+    "当问题涉及最新信息、实时数据、历史出处、人物作品或你不确定的事实时，请调用 web_search 搜索互联网。"
+    "搜索结果通常只有标题与摘要，需要核实原文、出处或细节时，请继续调用 web_fetch 打开最相关的链接阅读正文；"
+    "若摘要与问题不相关或信息不足，请更换更精确的关键词重新搜索，不要根据不相关结果猜测。回答中请附上参考链接。"
 )
 
 
@@ -884,8 +885,9 @@ def _web_search_tool_definitions() -> list[dict[str, Any]]:
             "function": {
                 "name": "web_search",
                 "description": (
-                    "搜索互联网，返回若干条搜索结果的标题、链接与摘要。"
-                    "当问题需要最新信息、实时数据或不确定的事实时使用。"
+                    "搜索互联网（支持中文与英文搜索引擎），返回若干条搜索结果的标题、链接与摘要。"
+                    "适合查询最新信息、历史出处、人物作品或核实不确定的事实；"
+                    "摘要不足时可再用 web_fetch 阅读具体网页。"
                 ),
                 "parameters": {
                     "type": "object",
@@ -940,10 +942,10 @@ async def _execute_web_tool(tool_name: str, arguments: Any, num_ctx: int) -> str
             return f"联网搜索失败：{error}"
         if not results:
             return "没有找到相关搜索结果。"
-        lines = [f"以下是「{query.strip()}」的搜索结果："]
+        lines = [f"以下是「{query.strip()}」的搜索结果（共 {len(results)} 条，摘要可能不完整，可对相关链接调用 web_fetch 阅读正文）："]
         for index, item in enumerate(results, 1):
             lines.append(
-                f"{index}. {item.get('title', '')}\n   {item.get('url', '')}\n   {item.get('snippet', '')}"
+                f"{index}. {item.get('title', '')}\n   链接：{item.get('url', '')}\n   摘要：{item.get('snippet', '')}"
             )
         return "\n".join(lines)
     if tool_name == "web_fetch":
@@ -1004,7 +1006,7 @@ def _tool_call_detail(tool_name: str, arguments: dict[str, Any], file_map: dict[
 
 def _tool_result_failed(result: str) -> bool:
     return result.startswith(
-        ("未知", "缺少", "读取文件失败", "联网搜索失败", "打开网页失败", "web_search 缺少", "web_fetch 缺少", "已达到")
+        ("未知", "缺少", "读取文件失败", "联网搜索失败", "打开网页失败", "web_search 缺少", "web_fetch 缺少")
     )
 
 
@@ -1380,7 +1382,7 @@ async def chat(request: Request) -> Any:
                         elif tool_name == "web_search" and web_tools_on:
                             if web_search_limit > 0 and web_search_used >= web_search_limit:
                                 result = (
-                                    f"已达到本次回答的联网搜索次数上限（{web_search_limit} 次），"
+                                    f"联网搜索次数已达上限（{web_search_limit} 次），"
                                     "请基于已有搜索结果与知识回答，不要再调用 web_search。"
                                 )
                             else:

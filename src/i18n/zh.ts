@@ -651,7 +651,7 @@ export const zh = {
   ollamaPermanentValue: '永久',
   ollamaExpiringSoon: '已到期',
   ollamaWebSearchTitle: '联网搜索',
-  ollamaWebSearchDescription: '允许本地模型调用内置搜索抓取 Bing / DuckDuckGo 结果并阅读网页正文，无需配置 API Key；开启后模型可使用 web_search / web_fetch 工具。',
+  ollamaWebSearchDescription: '允许本地模型调用内置多引擎搜索（头条 / 360 / Bing / DuckDuckGo）并阅读网页正文，无需配置 API Key；开启后模型可使用 web_search / web_fetch 工具。',
   ollamaWebSearchSettings: '搜索设置',
   ollamaWebSearchLimitSummary: '每次回答最多搜索 {count} 次',
   ollamaWebSearchLimitUnlimitedSummary: '搜索次数不限制',

@@ -665,7 +665,7 @@ export const en = {
   ollamaPermanentValue: 'Forever',
   ollamaExpiringSoon: 'Expired',
   ollamaWebSearchTitle: 'Web search',
-  ollamaWebSearchDescription: 'Allow local models to search the web via built-in Bing / DuckDuckGo scraping and read page text, no API key required. Enables the web_search / web_fetch tools.',
+  ollamaWebSearchDescription: 'Allow local models to search the web via built-in multi-engine search (Toutiao / 360 / Bing / DuckDuckGo) and read page text, no API key required. Enables the web_search / web_fetch tools.',
   ollamaWebSearchSettings: 'Search settings',
   ollamaWebSearchLimitSummary: 'At most {count} searches per reply',
   ollamaWebSearchLimitUnlimitedSummary: 'Unlimited searches',
