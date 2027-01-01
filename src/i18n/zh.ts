@@ -498,7 +498,7 @@ export const zh = {
   lanHostRequired: '请选择网卡地址',
   lanSave: '保存设置',
   lanSaving: '正在保存…',
-  lanSavedHint: '已保存，重启服务后生效（可在桌面「后端管理器」点击「重启服务器」）。',
+  lanSavedHint: '已保存，重启服务后生效（可在桌面 alongAIChat 中停止后重新启动服务器）。',
   lanCurrentHint: '当前运行监听：{host}:{port}',
   navData: '数据管理',
   confirmDeleteTitle: '确认删除',

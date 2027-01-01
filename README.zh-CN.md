@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-本地优先的 AI 聊天工作台：同时接入 **DeepSeek 云端 API** 与 **Ollama 本地模型**，自带 FastAPI + SQLite 后端、多用户空间、四个管理页面，以及 Windows 桌面后端管理器。
+本地优先的 AI 聊天工作台：同时接入 **DeepSeek 云端 API** 与 **Ollama 本地模型**，自带 FastAPI + SQLite 后端、多用户空间、管理页面，以及 Windows 桌面启动器 alongAIChat。
 
 > 界面基于 [deepseek-ai/chat-demo](https://github.com/deepseek-ai/deepseek-chat-demo)（MIT）重构，已整体改造为前后端一体、数据落本地数据库的完整应用。数据保存在本机 `data/` 目录，浏览器不再作为存储。
 
@@ -18,8 +18,8 @@
 - **四个管理页面**（侧栏功能区入口）：Ollama 本地、用户管理、统计、后端管理（状态 / 配置 / 日志 / 备份下载）。
 - **多用户空间**：无密码无登录，仅做本地空间隔离；切换用户后会话、分组、附件、设置各自独立。
 - **主题与外观**：浅色 / 深色 / 像素 / 赛博 / 系统主题；主题色由图标（优雅猫 + 水果）主体色动态生成；字体可选默认 / 霞鹜文楷 / 华文楷体 / 微软雅黑；中英文界面。
-- **Windows 桌面管理器**：托盘常驻，提供「本地服务器」与「局域网服务器」两组控制（开启 / 关闭 / 重启 / 跳转到浏览器，可设置监听地址与端口），并支持选择用户跳转浏览器。
-- **用户与局域网访问**：默认用户 `admin`（管理员，不可删除）；本机 `127.0.0.1` 访问免登录；在桌面【alongAIChat 后端管理器】中开启局域网服务器后，局域网设备必须使用用户名与密码（3-128 位）登录，普通成员只能聊天，管理页面（DeepSeek 模型、Ollama 本地、用户管理、统计、后端管理、数据管理）仅管理员可用。
+- **Windows 桌面启动器 alongAIChat**：极简浅色界面，提供【启动服务器】【打开 Web 界面】【停止服务器】与端口设置，显示运行状态、访问地址与日志目录；支持托盘常驻。
+- **用户与局域网访问**：默认用户 `admin`（管理员，不可删除）；本机 `127.0.0.1` 访问免登录；可在【用户管理 → 局域网访问】中启用局域网访问（自动枚举网卡、可设端口），局域网设备必须使用用户名与密码（3-128 位）登录，普通成员只能聊天，管理页面（DeepSeek 模型、Ollama 本地、用户管理、统计、后端管理、数据管理）仅管理员可用。
 - **DeepSeek 模型页**：独立管理页面，设置 API Key（加密存入数据库）并可启用 / 禁用云端模型；禁用后会话菜单不再提供 DeepSeek。
 - **数据管理与附件管理**：导出数据库 / 数据包（全部或按用户，ZIP 或 `.db`）、导入恢复、备份列表（下载 / 删除 / 恢复）；【后端管理】内按用户查看附件并单个 / 批量 / 清空删除；多选会话可导出为数据库（ZIP / `.db`）。
 - **Ollama 联网搜索**：内置免 Key 搜索（抓取 Bing / DuckDuckGo）与网页正文读取工具 `web_fetch`，在【Ollama 本地】页面开关；流式超时与错误会及时终止并提示，不再卡住会话。
@@ -30,13 +30,13 @@
 main.py                 # 后端入口（FastAPI，托管 dist/）
 backend/                # Python 后端：SQLite 数据层、DeepSeek 代理、Ollama 适配、文件读取、统计、系统管理
 src/                    # 前端源码（React + TypeScript + rspack，CSS Modules + 主题变量）
-scripts/                # 桌面后端管理器 launcher.py、图标资源与一键发布打包脚本 build_release.ps1
+scripts/                # 桌面启动器 launcher.py、图标资源与一键发布打包脚本 build_release.ps1
 docs/                   # 设计稿与说明文档
 tests/                  # 后端冒烟测试（pytest）
 开启服务器.bat          # Windows 双击启动脚本（首次运行自动安装 Python 依赖）
 ```
 
-以下内容不入版本库（见 `.gitignore`）：`data/`（SQLite 数据库、附件、密钥、备份）、`logs/`、`dist/`、`node_modules/`、`后端管理器.exe`。
+以下内容不入版本库（见 `.gitignore`）：`data/`（SQLite 数据库、附件、密钥、备份）、`logs/`、`dist/`、`node_modules/`、`alongAIChat.exe`。
 
 ## 快速开始
 
@@ -93,12 +93,12 @@ pwsh -File scripts/build_release.ps1            # 或 powershell -ExecutionPolic
 ```text
 alongAIChat-v0.0.1-win64/
   alongAIChat-server.exe   # 后端服务（PyInstaller 单文件，内置 FastAPI + 全部 Python 依赖）
-  后端管理器.exe            # 桌面管理器（托盘常驻，启动 / 重启服务器、跳转浏览器）
+  alongAIChat.exe           # 桌面启动器（启动 / 停止服务器、打开 Web 界面、设置端口）
   dist/                    # 前端构建产物（由后端托管）
   README.md / README.zh-CN.md / LICENSE
 ```
 
-用户解压后双击 `后端管理器.exe`，点本地服务器的「开启」即可使用；data 与 logs 会生成在发布目录旁。请保持 `alongAIChat-server.exe`、`后端管理器.exe` 与 `dist/` 在同一目录。
+用户解压后双击 `alongAIChat.exe`，点击「启动服务器」即可使用；data 与 logs 会生成在发布目录旁。请保持 `alongAIChat-server.exe`、`alongAIChat.exe` 与 `dist/` 在同一目录。
 
 ## 桌面管理器（Windows）
 
@@ -107,7 +107,7 @@ alongAIChat-v0.0.1-win64/
 ```sh
 cd scripts
 pip install pyinstaller pystray pillow
-pyinstaller --noconfirm --clean --onefile --windowed --name "后端管理器" ^
+pyinstaller --noconfirm --clean --onefile --windowed --name "alongAIChat" ^
   --icon "launcher_assets/launcher.ico" ^
   --distpath "dist" --workpath "build" --specpath "build" ^
   --add-data "launcher_assets/launcher.ico;launcher_assets" ^
@@ -115,17 +115,17 @@ pyinstaller --noconfirm --clean --onefile --windowed --name "后端管理器" ^
   --hidden-import "pystray._win32" launcher.py
 ```
 
-把 `scripts/dist/后端管理器.exe` 放到项目根目录或桌面即可双击使用（exe 约 32MB，不随仓库分发，可到 Releases 下载）。
+把 `scripts/dist/alongAIChat.exe` 放到项目根目录或桌面即可双击使用（不随仓库分发，可到 Releases 下载）。
 
-- 功能：本地服务器 / 局域网服务器两组控制（开启、关闭、重启、跳转到浏览器，可设置监听地址与端口，默认 `127.0.0.1:8000` 与 `0.0.0.0:8000`），选择会话用户并跳转到浏览器。
-- 关闭窗口不会退出，程序驻留右下角系统托盘；托盘菜单可显示窗口、启停服务器、跳转浏览器、退出。
-- 管理器配置保存在 `%APPDATA%\bosimaoyou-launcher\config.json`（包含本地 / 局域网服务器地址、端口与上次选择的用户）；首次启动会自动探测工程目录，找不到时会让你手动选择一次（包含 `main.py` 的目录）。
+- 功能：启动服务器、打开 Web 界面、停止服务器、端口设置（默认 `8000`），显示服务器状态、访问地址与日志目录。
+- 关闭窗口不会退出，程序驻留右下角系统托盘；托盘菜单可显示窗口、启停服务器、退出。
+- 配置保存在 `%APPDATA%\bosimaoyou-launcher\config.json`（包含端口与工程目录）；首次启动会自动探测工程目录，找不到时会让你手动选择一次（包含 `main.py` 的目录）。
 
 ## 数据与安全
 
 - 会话、分组、附件、用量日志与设置全部保存在后端 SQLite（`data/local_ai.db` + `data/files/`）；`CHAT_DEMO_DATA_DIR` 可指定其他数据目录。首次启动会自动把旧版浏览器（localStorage / IndexedDB）中的数据迁移到默认用户。
 - DeepSeek API Key 由后端使用本机密钥（`data/secret.key`）加密存储，接口只返回掩码；Ollama 配置与模型参数设定同样保存在数据库。
-- 服务默认监听 `127.0.0.1`，本机访问免登录；在桌面管理器开启「局域网服务器」后监听 `0.0.0.0`，局域网设备必须使用用户名与密码登录（scrypt 加盐哈希存储），普通成员只能聊天。传输为 HTTP 明文，请不要直接暴露到公网。
+- 服务默认监听 `127.0.0.1`，本机访问免登录；在网页【用户管理 → 局域网访问】中启用后监听 `0.0.0.0`，局域网设备必须使用用户名与密码登录（scrypt 加盐哈希存储），普通成员只能聊天。传输为 HTTP 明文，请不要直接暴露到公网。
 - `data/` 与 `logs/` 已被忽略，切勿提交真实会话数据与密钥文件。
 
 ### 环境变量

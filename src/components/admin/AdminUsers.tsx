@@ -16,11 +16,13 @@ import {
   IconBubbleOutline16,
   IconCheckOutline16,
   IconEditOutline16,
+  IconGlobeLanguageOutline14,
   IconPlusOutline16,
   IconTrashOutline16,
   IconUsersOutline16,
 } from '../base/icons.js'
 import { Modal } from '../base/Modal.js'
+import { fetchLanConfig, saveLanConfig, type LanPayload } from '../../services/lan.js'
 import { PageHeader, SectionHead, StatCard } from './AdminCommon.js'
 import styles from './Admin.module.css'
 
@@ -302,6 +304,7 @@ export const AdminUsers = ({ siderCollapsed = false }: { siderCollapsed?: boolea
             )
           })}
         </div>
+        <AdminLanSettings />
         <p className={styles.footnote}>{t('usersFootnote')}</p>
       </div>
 
@@ -455,3 +458,170 @@ export const AdminUsers = ({ siderCollapsed = false }: { siderCollapsed?: boolea
   )
 }
 
+
+/** 局域网访问设置：启用/关闭、网卡地址（IPv4）与端口，保存后需重启服务生效。 */
+const AdminLanSettings = () => {
+  const t = useTranslate()
+  const [data, setData] = useState<LanPayload | null>(null)
+  const [enabled, setEnabled] = useState(false)
+  const [host, setHost] = useState('')
+  const [port, setPort] = useState('8000')
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [saved, setSaved] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    void fetchLanConfig()
+      .then((payload) => {
+        if (cancelled) {
+          return
+        }
+        setData(payload)
+        setEnabled(payload.config.enabled)
+        setHost(payload.config.host || payload.interfaces[0]?.address || '0.0.0.0')
+        setPort(String(payload.config.port))
+        setError(null)
+      })
+      .catch((loadError: unknown) => {
+        if (!cancelled) {
+          setError(errorText(loadError))
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false)
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const save = async () => {
+    if (saving) {
+      return
+    }
+    const portNumber = Number(port)
+    if (!Number.isInteger(portNumber) || portNumber < 1 || portNumber > 65535) {
+      setError(t('lanPortInvalid'))
+      return
+    }
+    if (enabled && !host.trim()) {
+      setError(t('lanHostRequired'))
+      return
+    }
+    setSaving(true)
+    setError(null)
+    setSaved(false)
+    try {
+      const result = await saveLanConfig({ enabled, host: host.trim() || '0.0.0.0', port: portNumber })
+      setData((previous) => (previous ? { ...previous, config: result.config } : previous))
+      setSaved(true)
+    } catch (saveError) {
+      setError(errorText(saveError))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const addresses = (data?.interfaces ?? []).map((item) => item.address)
+
+  return (
+    <>
+      <SectionHead icon={<IconGlobeLanguageOutline14 />} title={t('lanSectionTitle')} />
+      <div className={`${styles.card} ${styles.cardPad}`}>
+        <p className={styles.formHint}>{t('lanSectionDesc')}</p>
+        {loading ? null : (
+          <>
+            <div className={styles.lanRow}>
+              <span className={styles.fieldLabel}>{t('lanEnableLabel')}</span>
+              <div className={styles.lanControl}>
+                <button
+                  type="button"
+                  aria-pressed={enabled}
+                  className={`${styles.btn} ${enabled ? styles.btnPrimary : styles.btnSoft}`}
+                  onClick={() => {
+                    setEnabled((value) => !value)
+                    setSaved(false)
+                  }}
+                >
+                  {enabled ? t('lanEnabledStatus') : t('lanDisabledStatus')}
+                </button>
+              </div>
+            </div>
+            <div className={styles.lanRow}>
+              <label className={styles.fieldLabel} htmlFor="lan-host">
+                {t('lanHostLabel')}
+              </label>
+              <div className={styles.lanControl}>
+                <select
+                  id="lan-host"
+                  className={styles.dataSelect}
+                  value={host}
+                  disabled={!enabled}
+                  onChange={(event) => {
+                    setHost(event.target.value)
+                    setSaved(false)
+                  }}
+                >
+                  {addresses.map((address) => (
+                    <option key={address} value={address}>
+                      {address}
+                    </option>
+                  ))}
+                  {host && host !== '0.0.0.0' && !addresses.includes(host) ? (
+                    <option value={host}>{host}</option>
+                  ) : null}
+                  <option value="0.0.0.0">{t('lanHostAll')}</option>
+                </select>
+              </div>
+            </div>
+            <div className={styles.lanRow}>
+              <label className={styles.fieldLabel} htmlFor="lan-port">
+                {t('lanPortLabel')}
+              </label>
+              <div className={styles.lanControl}>
+                <input
+                  id="lan-port"
+                  className={styles.input}
+                  type="number"
+                  min={1}
+                  max={65535}
+                  value={port}
+                  disabled={!enabled}
+                  onChange={(event) => {
+                    setPort(event.target.value)
+                    setSaved(false)
+                  }}
+                />
+              </div>
+            </div>
+            <div className={styles.lanFooter}>
+              <button
+                type="button"
+                className={`${styles.btn} ${styles.btnPrimary}`}
+                disabled={saving}
+                onClick={() => void save()}
+              >
+                {saving ? t('lanSaving') : t('lanSave')}
+              </button>
+              {saved ? <span className={styles.lanSaved}>{t('lanSavedHint')}</span> : null}
+            </div>
+            {error ? <p className={styles.formError}>{error}</p> : null}
+            {data ? (
+              <p className={styles.formHint}>
+                {t('lanCurrentHint', {
+                  host: data.current.host,
+                  port: String(data.current.port),
+                })}
+              </p>
+            ) : null}
+          </>
+        )}
+        {loading && error ? <p className={styles.formError}>{error}</p> : null}
+      </div>
+    </>
+  )
+}

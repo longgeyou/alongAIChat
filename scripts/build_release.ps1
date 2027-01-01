@@ -50,8 +50,8 @@ Write-Host "[2/4] 打包后端 alongAIChat-server.exe ..."
     (Join-Path $Root "main.py")
 if ($LASTEXITCODE -ne 0) { throw "后端打包失败" }
 
-Write-Host "[3/4] 打包桌面管理器 后端管理器.exe ..."
-& $Python -m PyInstaller --noconfirm --clean --onefile --windowed --name "后端管理器" `
+Write-Host "[3/4] 打包桌面启动器 alongAIChat.exe ..."
+& $Python -m PyInstaller --noconfirm --clean --onefile --windowed --name "alongAIChat" `
     --icon (Join-Path $Root "scripts/launcher_assets/launcher.ico") `
     --distpath (Join-Path $BuildDir "launcher-dist") `
     --workpath (Join-Path $BuildDir "launcher-build") `
@@ -66,7 +66,7 @@ Write-Host "[4/4] 组装发布目录与 ZIP ..."
 Remove-Item $ReleaseDir -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Path $ReleaseDir -Force | Out-Null
 Copy-Item (Join-Path $BuildDir "server-dist/alongAIChat-server.exe") $ReleaseDir
-Copy-Item (Join-Path $BuildDir "launcher-dist/后端管理器.exe") $ReleaseDir
+Copy-Item (Join-Path $BuildDir "launcher-dist/alongAIChat.exe") $ReleaseDir
 Copy-Item (Join-Path $Root "dist") (Join-Path $ReleaseDir "dist") -Recurse
 foreach ($doc in "README.md", "README.zh-CN.md", "LICENSE") {
     if (Test-Path (Join-Path $Root $doc)) {

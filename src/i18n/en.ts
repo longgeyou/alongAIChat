@@ -512,7 +512,7 @@ export const en = {
   lanHostRequired: 'Choose an interface address',
   lanSave: 'Save settings',
   lanSaving: 'Saving…',
-  lanSavedHint: 'Saved. Restart the server to apply (use "Restart server" in the desktop launcher).',
+  lanSavedHint: 'Saved. Restart the server to apply (stop and start the server from alongAIChat on the desktop).',
   lanCurrentHint: 'Currently listening on: {host}:{port}',
   navData: 'Data',
   confirmDeleteTitle: 'Confirm delete',
