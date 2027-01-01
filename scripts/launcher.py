@@ -295,7 +295,7 @@ class BackendManager:
         self.project_dir = project_dir
         self.python_exe = python_exe
         self.port = port
-        self.active_port = effective_port(project_dir, port)
+        self.active_port = port
         self.server_exe = server_exe if server_exe is not None else find_server_executable(project_dir)
         data_base = self.server_exe.parent if self.server_exe is not None else project_dir
         self.proc: subprocess.Popen | None = None
@@ -340,7 +340,7 @@ class BackendManager:
     def start(self) -> None:
         if self.is_running():
             return
-        self.active_port = effective_port(self.project_dir, self.port)
+        self.active_port = self.port
         self._check_port_free()
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         self.log_file = open(self.log_path, "a", encoding="utf-8")
@@ -505,7 +505,6 @@ class LauncherApp:
         self.btn_save_port: tk.Button | None = None
         self._status_flash_job = None
         self._status_flash_active = False
-        self._port_save_job = None
         self.btn_start: tk.Button | None = None
         self.btn_restart: tk.Button | None = None
         self.btn_open: tk.Button | None = None
@@ -598,13 +597,6 @@ class LauncherApp:
         )
         self.port_entry.pack(side="left", ipady=4)
         self.port_entry.bind("<Return>", self._on_port_enter)
-        self.root.bind_all("<Button-1>", self._on_global_click, add="+")
-        self.root.bind_all("<FocusOut>", self._on_any_focus_out, add="+")
-        try:
-            self.root.bind("<Deactivate>", self._on_window_deactivate, add="+")
-        except tk.TclError:
-            pass
-        self.port_var.trace_add("write", self._on_port_var_change)
         self.btn_save_port = tk.Button(
             port_row,
             text="保存",
@@ -712,8 +704,7 @@ class LauncherApp:
         )
 
     def _display_url(self) -> str:
-        port = effective_port(self.project_dir, self.manager.port)
-        return f"http://127.0.0.1:{port}"
+        return f"http://127.0.0.1:{self.manager.port}"
 
     def refresh_ui(self) -> None:
         mode = self.mode
@@ -740,10 +731,10 @@ class LauncherApp:
             lan = read_lan_config(self.project_dir)
             if lan["enabled"]:
                 self.hint_label.configure(
-                    text=f"网页端已开启局域网访问，实际监听端口为 {lan['port']}（可在用户管理页修改）"
+                    text="网页端已开启局域网访问：启动时将监听所有网卡，端口以本处设置为准"
                 )
             else:
-                self.hint_label.configure(text="输入端口后点击「保存」或点击其他位置即可保存，下次启动生效")
+                self.hint_label.configure(text="输入端口后点击「保存」生效，下次启动服务器时使用该端口")
 
         self._set_button(self.btn_start, stopped, "primary")
         self._set_button(self.btn_restart, running, "light")
@@ -809,7 +800,7 @@ class LauncherApp:
     def commit_port(
         self, notify_invalid: bool = False, flash: bool = False, force_flash: bool = False
     ) -> bool:
-        """保存端口：点击「保存」、失焦或点击其他位置都会写入配置，不移动输入框光标。"""
+        """保存端口：点击「保存」或按回车写入配置，不移动输入框光标。"""
         if self.port_entry is None or self.mode != "stopped":
             return True
         raw = self.port_var.get().strip()
@@ -822,7 +813,7 @@ class LauncherApp:
             self.port_entry.configure(highlightbackground=COLOR_BORDER if valid else COLOR_RED)
         if not valid:
             if flash or notify_invalid:
-                self.flash_status("端口无效（需为 1–65535 的整数）", COLOR_RED, 1800)
+                self.flash_status("端口无效（需为 1–65535 的整数）", COLOR_RED, 1000)
             if notify_invalid:
                 messagebox.showwarning("端口无效", "端口必须是 1–65535 的整数。", parent=self.root)
             return False
@@ -830,12 +821,12 @@ class LauncherApp:
         if changed:
             self.config["port"] = port
             self.manager.port = port
-            self.manager.active_port = effective_port(self.project_dir, port)
+            self.manager.active_port = port
             save_config(self.config)
             if self.url_label is not None:
                 self.url_label.configure(text=self._display_url())
         if force_flash or (flash and changed):
-            self.flash_status(f"保存成功 · 端口 {port}", COLOR_GREEN, 1800)
+            self.flash_status(f"保存成功 · 端口 {port}", COLOR_GREEN, 1000)
         return True
 
     def save_port_clicked(self) -> None:
@@ -843,43 +834,6 @@ class LauncherApp:
 
     def _on_port_enter(self, _event=None) -> None:
         self.commit_port(notify_invalid=False, flash=True, force_flash=True)
-
-    def _on_any_focus_out(self, event) -> None:
-        if self.port_entry is not None and event.widget is self.port_entry:
-            self.commit_port(notify_invalid=False, flash=True)
-
-    def _on_window_deactivate(self, _event=None) -> None:
-        if self.mode == "stopped":
-            self.commit_port(notify_invalid=False, flash=True)
-
-    def _on_port_var_change(self, *_args) -> None:
-        if self.mode != "stopped":
-            return
-        if self._port_save_job is not None:
-            try:
-                self.root.after_cancel(self._port_save_job)
-            except (tk.TclError, ValueError):
-                pass
-        try:
-            self._port_save_job = self.root.after(450, self._debounced_port_save)
-        except tk.TclError:
-            self._port_save_job = None
-
-    def _debounced_port_save(self) -> None:
-        self._port_save_job = None
-        if not self.exiting and self.mode == "stopped":
-            self.commit_port(notify_invalid=False, flash=False)
-
-    def _on_global_click(self, event) -> None:
-        if self.mode != "stopped":
-            return
-        if self.port_entry is not None and event.widget is self.port_entry:
-            return
-        self.root.after_idle(self._commit_port_on_click)
-
-    def _commit_port_on_click(self) -> None:
-        if not self.exiting and self.mode == "stopped":
-            self.commit_port(notify_invalid=False, flash=True)
 
     def start_clicked(self) -> None:
         self._cancel_status_flash()
@@ -1058,12 +1012,6 @@ class LauncherApp:
     def _finish_exit(self) -> None:
         self.exiting = True
         self._cancel_status_flash()
-        if self._port_save_job is not None:
-            try:
-                self.root.after_cancel(self._port_save_job)
-            except (tk.TclError, ValueError):
-                pass
-            self._port_save_job = None
         if self.tray_icon is not None:
             try:
                 self.tray_icon.stop()

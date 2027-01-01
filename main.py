@@ -74,15 +74,36 @@ def main() -> None:
     except OSError:
         pass
 
+    restart_port_raw = os.environ.get("ALONG_RESTART_PORT")
+    restart_port: int | None = None
+    if restart_port_raw:
+        try:
+            candidate_port = int(restart_port_raw)
+            if 1 <= candidate_port <= 65535:
+                restart_port = candidate_port
+        except ValueError:
+            restart_port = None
+
     if lan.get("enabled"):
-        # 启用局域网：监听所有网卡，保证本机 127.0.0.1 与局域网地址同时可用；端口以页面配置为准
+        # 启用局域网：监听所有网卡；网页端重启时以目标端口为准，
+        # 桌面启动器显式传入的端口优先于网页端保存的端口（并同步回网页配置）
         host = "0.0.0.0"
-        port = int(lan.get("port") or 8000)
+        if restart_port is not None:
+            port = restart_port
+        elif args.port is not None:
+            port = int(args.port)
+        else:
+            port = int(lan.get("port") or 8000)
+        if port != int(lan.get("port") or 0):
+            try:
+                settings_store.set_lan_config(port=port)
+            except ValueError:
+                pass
         lan_host = lan.get("host") or "<本机IP>"
         display = f"http://{lan_host}:{port}（局域网访问需登录） · 本机 http://127.0.0.1:{port}"
     else:
         host = args.host or os.environ.get("CHAT_DEMO_HOST") or "127.0.0.1"
-        port = local_port
+        port = restart_port if restart_port is not None else local_port
         display = f"http://{host}:{port}"
 
     os.environ["CHAT_DEMO_HOST"] = host

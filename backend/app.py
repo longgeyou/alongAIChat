@@ -314,10 +314,14 @@ async def put_lan(request: Request) -> Any:
 _restart_lock = threading.Lock()
 
 
-def _start_new_server_process() -> None:
+def _start_new_server_process(target_port: int | None = None) -> None:
     """以相同启动参数派生新的后端进程（网页端切换局域网访问后使用）。"""
     env = os.environ.copy()
     env["ALONG_RESTART_DELAY"] = "1.0"
+    if target_port is not None:
+        env["ALONG_RESTART_PORT"] = str(target_port)
+    else:
+        env.pop("ALONG_RESTART_PORT", None)
     # 避免上次启动写入的监听地址/端口覆盖本次根据数据库配置重新计算的监听地址
     env.pop("CHAT_DEMO_HOST", None)
     env.pop("CHAT_DEMO_PORT", None)
@@ -384,7 +388,7 @@ async def post_lan_restart() -> Any:
     def worker() -> None:
         time.sleep(0.45)
         try:
-            _start_new_server_process()
+            _start_new_server_process(next_port)
         except Exception as exc:  # pragma: no cover - 环境异常时恢复服务
             logger.exception("重启服务器失败：%s", exc)
             _restart_lock.release()
