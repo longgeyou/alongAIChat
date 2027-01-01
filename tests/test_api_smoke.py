@@ -219,9 +219,12 @@ def test_data_management_and_attachments(client: TestClient) -> None:
     exported = client.post("/api/data/export", json={"scope": "user", "userId": default_id, "format": "zip"})
     assert exported.status_code == 200 and exported.content[:2] == b"PK"
     imported = client.post(
-        "/api/data/import", files={"file": ("u.zip", exported.content, "application/zip")}
+        "/api/data/import",
+        data={"mode": "overwrite"},
+        files={"file": ("u.zip", exported.content, "application/zip")},
     ).json()
     assert imported["kind"] == "user" and imported["sessions"] >= 1, imported
+    assert imported["mode"] == "overwrite" and imported["merged"] is False
     new_user_id = imported["userId"]
     try:
         assert client.post(f"/api/users/{new_user_id}/activate").status_code == 200
@@ -229,6 +232,30 @@ def test_data_management_and_attachments(client: TestClient) -> None:
         assert "数据管理测试" in titles
     finally:
         assert client.post(f"/api/users/{default_id}/activate").status_code == 200
+
+    # 用户包「并入」同名用户：会话并入并追加「 - 并入」后缀
+    merged_user = client.post(
+        "/api/data/import",
+        data={"mode": "merge"},
+        files={"file": ("u.zip", exported.content, "application/zip")},
+    ).json()
+    assert merged_user["kind"] == "user" and merged_user["merged"] is True, merged_user
+    assert merged_user["userId"] == default_id
+    titles = [s["title"] for s in client.get("/api/sessions").json().get("sessions", [])]
+    assert "数据管理测试 - 并入" in titles, titles
+
+    # 全量包「并入」：同名用户合并，不覆盖当前数据库
+    full_export = client.post("/api/data/export", json={"scope": "all", "format": "zip"})
+    assert full_export.status_code == 200 and full_export.content[:2] == b"PK"
+    merged_full = client.post(
+        "/api/data/import",
+        data={"mode": "merge"},
+        files={"file": ("all.zip", full_export.content, "application/zip")},
+    ).json()
+    assert merged_full["kind"] == "full" and merged_full["mode"] == "merge", merged_full
+    assert merged_full["usersMerged"] >= 1 and merged_full["sessions"] >= 1, merged_full
+    titles = [s["title"] for s in client.get("/api/sessions").json().get("sessions", [])]
+    assert "数据管理测试 - 并入 2" in titles, titles
 
     # 单用户 .db 导出可用作 SQLite 文件
     db_export = client.post("/api/data/export", json={"scope": "user", "userId": default_id, "format": "db"})
@@ -244,7 +271,7 @@ def test_data_management_and_attachments(client: TestClient) -> None:
     ).json()
     assert merged["kind"] == "sessions" and merged["imported"] == 1, merged
     titles = [s["title"] for s in client.get("/api/sessions").json().get("sessions", [])]
-    assert "数据管理测试 (1)" in titles, titles
+    assert "数据管理测试 - 并入 3" in titles, titles
 
     # 备份：创建 -> 列表 -> 删除
     backup = client.post("/api/data/backups", json={}).json()

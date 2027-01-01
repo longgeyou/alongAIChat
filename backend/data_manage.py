@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import APIRouter, File, Request, UploadFile
+from fastapi import APIRouter, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 
 from . import config, files as files_service, settings_store
@@ -512,9 +512,10 @@ def _copy_files(
     dst: sqlite3.Connection,
     target_user_id: str,
     files_blob: dict[str, bytes],
+    file_rows: list[sqlite3.Row] | None = None,
 ) -> dict[str, str]:
     file_map: dict[str, str] = {}
-    rows = src.execute("SELECT * FROM files ORDER BY rowid").fetchall()
+    rows = file_rows if file_rows is not None else src.execute("SELECT * FROM files ORDER BY rowid").fetchall()
     target_dir = config.FILES_DIR / target_user_id
     for row in rows:
         new_file_id = _new_id()
@@ -597,170 +598,253 @@ def _copy_usage(
         )
 
 
+MERGE_SUFFIX = " - 并入"
+
+
+def _unique_name(base: str, used: set[str]) -> str:
+    """重名时在名称后追加「 - 并入」，仍重名则继续递增编号。"""
+    if base not in used:
+        used.add(base)
+        return base
+    candidate = f"{base}{MERGE_SUFFIX}"
+    index = 2
+    while candidate in used:
+        candidate = f"{base}{MERGE_SUFFIX} {index}"
+        index += 1
+    used.add(candidate)
+    return candidate
+
+
+def _import_chat_content(
+    src: sqlite3.Connection,
+    dst: sqlite3.Connection,
+    source_user_id: str | None,
+    target_user_id: str,
+    files_blob: dict[str, bytes],
+    *,
+    overwrite_settings: bool,
+) -> dict[str, int]:
+    """把来源库中某个用户（或全部）的分组、会话、消息、附件与用量并入目标用户。"""
+    user_filter = " WHERE user_id = ?" if source_user_id else ""
+    user_params: tuple[Any, ...] = (source_user_id,) if source_user_id else ()
+    group_rows = {
+        row["id"]: row
+        for row in src.execute(f"SELECT * FROM chat_groups{user_filter} ORDER BY rowid", user_params)
+    }
+    session_rows = src.execute(f"SELECT * FROM sessions{user_filter} ORDER BY rowid", user_params).fetchall()
+
+    existing_groups = dst.execute(
+        "SELECT id, parent_id, name FROM chat_groups WHERE user_id = ?", (target_user_id,)
+    ).fetchall()
+    names_by_parent: dict[str | None, set[str]] = {}
+    for row in existing_groups:
+        names_by_parent.setdefault(row["parent_id"], set()).add(row["name"])
+    group_map: dict[str, str] = {}
+
+    def resolve_group(old_id: str | None, depth: int = 0) -> str | None:
+        if not old_id or depth > 32:
+            return None
+        if old_id in group_map:
+            return group_map[old_id]
+        row = group_rows.get(old_id)
+        if row is None:
+            return None
+        parent_new = resolve_group(row["parent_id"], depth + 1) if row["parent_id"] else None
+        used = names_by_parent.setdefault(parent_new, set())
+        name = _unique_name(row["name"] or "分组", used)
+        new_group_id = _new_id()
+        dst.execute(
+            "INSERT INTO chat_groups(id, user_id, parent_id, name, sort_order, created_at) VALUES(?, ?, ?, ?, ?, ?)",
+            (new_group_id, target_user_id, parent_new, name, row["sort_order"], row["created_at"]),
+        )
+        group_map[old_id] = new_group_id
+        return new_group_id
+
+    existing_titles = {
+        row["title"] for row in dst.execute("SELECT title FROM sessions WHERE user_id = ?", (target_user_id,))
+    }
+    max_order = float(
+        dst.execute(
+            "SELECT COALESCE(MAX(sort_order), 0) AS m FROM sessions WHERE user_id = ?", (target_user_id,)
+        ).fetchone()["m"]
+        or 0
+    )
+    session_map = {row["id"]: _new_id() for row in session_rows}
+    message_rows: list[sqlite3.Row] = []
+    if session_rows:
+        placeholders = ",".join("?" for _ in session_rows)
+        message_rows = src.execute(
+            f"SELECT id FROM messages WHERE session_id IN ({placeholders})",
+            [row["id"] for row in session_rows],
+        ).fetchall()
+    message_map = {row["id"]: _new_id() for row in message_rows}
+    now = now_ms()
+    for row in session_rows:
+        title = _unique_name(row["title"] or "导入的会话", existing_titles)
+        max_order += 1
+        dst.execute(
+            "INSERT INTO sessions(id, user_id, group_id, title, archived, root_message_id, sort_order, created_at, updated_at) "
+            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                session_map[row["id"]],
+                target_user_id,
+                resolve_group(row["group_id"]) if row["group_id"] else None,
+                title,
+                row["archived"],
+                message_map.get(row["root_message_id"]) if row["root_message_id"] else None,
+                max_order,
+                row["created_at"],
+                now,
+            ),
+        )
+    _insert_messages(src, dst, session_map, message_map)
+    _copy_blocks(src, dst, message_map)
+    if source_user_id:
+        file_rows = src.execute(
+            "SELECT * FROM files WHERE user_id = ? ORDER BY rowid", (source_user_id,)
+        ).fetchall()
+        setting_rows = src.execute(
+            "SELECT key, value, updated_at FROM user_settings WHERE user_id = ?", (source_user_id,)
+        ).fetchall()
+    else:
+        file_rows = src.execute("SELECT * FROM files ORDER BY rowid").fetchall()
+        setting_rows = src.execute("SELECT key, value, updated_at FROM user_settings").fetchall()
+    file_map = _copy_files(src, dst, target_user_id, files_blob, file_rows)
+    _copy_message_files(src, dst, message_map, file_map)
+    _copy_usage(src, dst, target_user_id, session_map, message_map)
+    if setting_rows:
+        verb = "INSERT OR REPLACE" if overwrite_settings else "INSERT OR IGNORE"
+        for row in setting_rows:
+            dst.execute(
+                f"{verb} INTO user_settings(user_id, key, value, updated_at) VALUES(?, ?, ?, ?)",
+                (target_user_id, row["key"], row["value"], row["updated_at"]),
+            )
+    return {"sessions": len(session_rows), "groups": len(group_map), "files": len(file_map)}
+
+
+def _create_imported_user(
+    dst: sqlite3.Connection, raw_name: str, *, suffix_on_conflict: bool, role: str = "member"
+) -> tuple[str, str]:
+    old_name = (raw_name or "用户").strip() or "用户"
+    existing = {row["name"] for row in dst.execute("SELECT name FROM users")}
+    name = old_name
+    if suffix_on_conflict and name in existing:
+        name = f"{old_name} (导入)"
+        index = 2
+        while name in existing:
+            name = f"{old_name} (导入 {index})"
+            index += 1
+    now = now_ms()
+    sort_order = float(
+        dst.execute("SELECT COALESCE(MAX(sort_order), -1) + 1 AS n FROM users").fetchone()["n"]
+    )
+    new_user_id = _new_id()
+    safe_role = role if role in ("admin", "member") else "member"
+    dst.execute(
+        "INSERT INTO users(id, name, role, sort_order, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?)",
+        (new_user_id, name, safe_role, sort_order, now, now),
+    )
+    return new_user_id, name
+
+
 def _import_user_package(
-    src: sqlite3.Connection, files_blob: dict[str, bytes]
+    src: sqlite3.Connection, files_blob: dict[str, bytes], mode: str = "overwrite"
 ) -> dict[str, Any]:
     user_row = src.execute("SELECT * FROM users ORDER BY sort_order, created_at LIMIT 1").fetchone()
     if user_row is None:
         raise ValueError("导入包中没有用户数据")
     old_name = (user_row["name"] or "用户").strip() or "用户"
-    new_user_id = _new_id()
-    session_rows = src.execute("SELECT * FROM sessions ORDER BY rowid").fetchall()
-    group_rows = src.execute("SELECT * FROM chat_groups ORDER BY rowid").fetchall()
-    message_rows = src.execute("SELECT id FROM messages").fetchall()
-    group_map = {row["id"]: _new_id() for row in group_rows}
-    message_map = {row["id"]: _new_id() for row in message_rows}
-    session_map = {row["id"]: _new_id() for row in session_rows}
+    source_user_id = user_row["id"]
+    session_count = int(src.execute("SELECT COUNT(*) AS n FROM sessions").fetchone()["n"])
     with db() as dst:
-        existing_names = {row["name"] for row in dst.execute("SELECT name FROM users")}
-        name = old_name
-        if name in existing_names:
-            name = f"{old_name} (导入)"
-            index = 2
-            while name in existing_names:
-                name = f"{old_name} (导入 {index})"
-                index += 1
-        now = now_ms()
-        sort_order = int(
-            dst.execute("SELECT COALESCE(MAX(sort_order), -1) + 1 AS n FROM users").fetchone()["n"]
+        # 并入模式：存在同名用户时直接合并到该用户；否则新增用户
+        same = (
+            dst.execute("SELECT id, name FROM users WHERE name = ?", (old_name,)).fetchone()
+            if mode == "merge"
+            else None
         )
-        dst.execute(
-            "INSERT INTO users(id, name, sort_order, created_at, updated_at) VALUES(?, ?, ?, ?, ?)",
-            (new_user_id, name, sort_order, now, now),
+        if same is not None:
+            target_user_id = same["id"]
+            name = same["name"]
+            merged = True
+            overwrite_settings = False
+        else:
+            role = (user_row["role"] if "role" in user_row.keys() else "member") if mode == "merge" else "member"
+            target_user_id, name = _create_imported_user(
+                dst, old_name, suffix_on_conflict=(mode != "merge"), role=str(role or "member")
+            )
+            merged = False
+            overwrite_settings = True
+        _import_chat_content(
+            src, dst, source_user_id, target_user_id, files_blob, overwrite_settings=overwrite_settings
         )
-        for row in group_rows:
-            dst.execute(
-                "INSERT INTO chat_groups(id, user_id, parent_id, name, sort_order, created_at) VALUES(?, ?, ?, ?, ?, ?)",
-                (group_map[row["id"]], new_user_id, None, row["name"], row["sort_order"], row["created_at"]),
-            )
-        for row in group_rows:
-            if row["parent_id"] and row["parent_id"] in group_map:
-                dst.execute(
-                    "UPDATE chat_groups SET parent_id = ? WHERE id = ?",
-                    (group_map[row["parent_id"]], group_map[row["id"]]),
-                )
-        for row in session_rows:
-            dst.execute(
-                "INSERT INTO sessions(id, user_id, group_id, title, archived, root_message_id, sort_order, created_at, updated_at) "
-                "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    session_map[row["id"]],
-                    new_user_id,
-                    group_map.get(row["group_id"]) if row["group_id"] else None,
-                    row["title"],
-                    row["archived"],
-                    message_map.get(row["root_message_id"]) if row["root_message_id"] else None,
-                    row["sort_order"],
-                    row["created_at"],
-                    row["updated_at"],
-                ),
-            )
-        _insert_messages(src, dst, session_map, message_map)
-        _copy_blocks(src, dst, message_map)
-        file_map = _copy_files(src, dst, new_user_id, files_blob)
-        _copy_message_files(src, dst, message_map, file_map)
-        _copy_usage(src, dst, new_user_id, session_map, message_map)
-        for row in src.execute("SELECT key, value, updated_at FROM user_settings"):
-            dst.execute(
-                "INSERT OR REPLACE INTO user_settings(user_id, key, value, updated_at) VALUES(?, ?, ?, ?)",
-                (new_user_id, row["key"], row["value"], row["updated_at"]),
-            )
-    return {"ok": True, "kind": "user", "userId": new_user_id, "name": name, "sessions": len(session_rows)}
+    return {
+        "ok": True,
+        "kind": "user",
+        "mode": mode,
+        "merged": merged,
+        "userId": target_user_id,
+        "name": name,
+        "sessions": session_count,
+    }
 
 
 def _import_sessions_package(
-    src: sqlite3.Connection, files_blob: dict[str, bytes], target_user_id: str
+    src: sqlite3.Connection,
+    files_blob: dict[str, bytes],
+    target_user_id: str,
+    mode: str = "overwrite",
 ) -> dict[str, Any]:
-    session_rows = src.execute("SELECT * FROM sessions ORDER BY rowid").fetchall()
-    group_rows = {row["id"]: row for row in src.execute("SELECT * FROM chat_groups")}
-    message_map = {row["id"]: _new_id() for row in src.execute("SELECT id FROM messages")}
-    session_map = {row["id"]: _new_id() for row in session_rows}
-    imported_sessions = len(session_rows)
+    source_user = src.execute("SELECT id FROM users ORDER BY sort_order, created_at LIMIT 1").fetchone()
+    source_user_id = source_user["id"] if source_user else None
+    session_count = int(src.execute("SELECT COUNT(*) AS n FROM sessions").fetchone()["n"])
     with db() as dst:
         if not dst.execute("SELECT 1 FROM users WHERE id = ?", (target_user_id,)).fetchone():
             raise ValueError("当前用户不存在")
-        existing_groups = dst.execute(
-            "SELECT id, parent_id, name FROM chat_groups WHERE user_id = ?", (target_user_id,)
-        ).fetchall()
-        group_lookup: dict[tuple[str | None, str], str] = {
-            (row["parent_id"], row["name"]): row["id"] for row in existing_groups
-        }
-
-        def resolve_group(old_group_id: str | None) -> str | None:
-            if not old_group_id:
-                return None
-            chain: list[sqlite3.Row] = []
-            cursor: str | None = old_group_id
-            seen: set[str] = set()
-            while cursor and cursor not in seen:
-                seen.add(cursor)
-                row = group_rows.get(cursor)
-                if row is None:
-                    break
-                chain.append(row)
-                cursor = row["parent_id"]
-            chain.reverse()
-            parent_new: str | None = None
-            for row in chain:
-                key = (parent_new, row["name"])
-                existing = group_lookup.get(key)
-                if existing:
-                    parent_new = existing
-                    continue
-                new_group_id = _new_id()
-                dst.execute(
-                    "INSERT INTO chat_groups(id, user_id, parent_id, name, sort_order, created_at) VALUES(?, ?, ?, ?, ?, ?)",
-                    (new_group_id, target_user_id, parent_new, row["name"], row["sort_order"], row["created_at"]),
-                )
-                group_lookup[key] = new_group_id
-                parent_new = new_group_id
-            return parent_new
-
-        existing_titles = {
-            row["title"] for row in dst.execute("SELECT title FROM sessions WHERE user_id = ?", (target_user_id,))
-        }
-        max_order = float(
-            dst.execute(
-                "SELECT COALESCE(MAX(sort_order), 0) AS m FROM sessions WHERE user_id = ?", (target_user_id,)
-            ).fetchone()["m"]
-            or 0
+        _import_chat_content(
+            src, dst, source_user_id, target_user_id, files_blob, overwrite_settings=False
         )
-        for row in session_rows:
-            title = row["title"] or "导入的会话"
-            if title in existing_titles:
-                base = title
-                index = 1
-                while title in existing_titles:
-                    title = f"{base} ({index})"
-                    index += 1
-            existing_titles.add(title)
-            max_order += 1
-            now = now_ms()
-            dst.execute(
-                "INSERT INTO sessions(id, user_id, group_id, title, archived, root_message_id, sort_order, created_at, updated_at) "
-                "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    session_map[row["id"]],
-                    target_user_id,
-                    resolve_group(row["group_id"]) if row["group_id"] else None,
-                    title,
-                    row["archived"],
-                    message_map.get(row["root_message_id"]) if row["root_message_id"] else None,
-                    max_order,
-                    row["created_at"],
-                    now,
-                ),
+    return {"ok": True, "kind": "sessions", "mode": mode, "imported": session_count}
+
+
+def _import_full_merge(src: sqlite3.Connection, files_blob: dict[str, bytes]) -> dict[str, Any]:
+    """全量包「并入」：逐用户按名称合并到现有用户，不存在则新增，不改动全局设置。"""
+    user_rows = src.execute("SELECT * FROM users ORDER BY sort_order, created_at").fetchall()
+    users_added = 0
+    users_merged = 0
+    sessions_total = 0
+    with db() as dst:
+        for row in user_rows:
+            source_user_id = row["id"]
+            old_name = (row["name"] or "用户").strip() or "用户"
+            existing = dst.execute("SELECT id FROM users WHERE name = ?", (old_name,)).fetchone()
+            if existing is not None:
+                target_user_id = existing["id"]
+                users_merged += 1
+                overwrite_settings = False
+            else:
+                role = row["role"] if "role" in row.keys() else "member"
+                target_user_id, _name = _create_imported_user(
+                    dst, old_name, suffix_on_conflict=False, role=str(role or "member")
+                )
+                users_added += 1
+                overwrite_settings = True
+            stats = _import_chat_content(
+                src,
+                dst,
+                source_user_id,
+                target_user_id,
+                files_blob,
+                overwrite_settings=overwrite_settings,
             )
-        _insert_messages(src, dst, session_map, message_map)
-        _copy_blocks(src, dst, message_map)
-        file_map = _copy_files(src, dst, target_user_id, files_blob)
-        _copy_message_files(src, dst, message_map, file_map)
-        _copy_usage(src, dst, target_user_id, session_map, message_map)
+            sessions_total += stats["sessions"]
     return {
         "ok": True,
-        "kind": "sessions",
-        "imported": imported_sessions,
-        "sessionIds": list(session_map.values()),
+        "kind": "full",
+        "mode": "merge",
+        "usersAdded": users_added,
+        "usersMerged": users_merged,
+        "sessions": sessions_total,
     }
 
 
@@ -823,7 +907,10 @@ async def export_data(request: Request) -> Any:
 
 
 @data_router.post("/import")
-async def import_data(file: UploadFile = File(...)) -> Any:
+async def import_data(file: UploadFile = File(...), mode: str = Form("overwrite")) -> Any:
+    normalized = (mode or "overwrite").strip().lower()
+    if normalized not in ("overwrite", "merge"):
+        return _error("不支持的导入方式")
     raw = await file.read()
     if not raw:
         return _error("导入文件为空")
@@ -834,17 +921,26 @@ async def import_data(file: UploadFile = File(...)) -> Any:
         with _temp_db(db_bytes) as conn:
             kind, _meta = _import_kind(conn)
             if kind == "full":
+                if normalized == "merge":
+                    result = _import_full_merge(conn, files_blob)
+                    return {**result, "reload": True}
                 backup_name = _auto_backup()
                 _restore_full_db(db_bytes)
                 if is_zip:
                     _replace_files_dir(files_blob)
-                return {"ok": True, "kind": "full", "backup": backup_name, "reload": True}
+                return {
+                    "ok": True,
+                    "kind": "full",
+                    "mode": "overwrite",
+                    "backup": backup_name,
+                    "reload": True,
+                }
             if kind == "user":
-                result = _import_user_package(conn, files_blob)
+                result = _import_user_package(conn, files_blob, normalized)
                 return {**result, "reload": False}
             if kind == "sessions":
                 target = settings_store.get_active_user_id()
-                result = _import_sessions_package(conn, files_blob, target)
+                result = _import_sessions_package(conn, files_blob, target, normalized)
                 return {**result, "reload": False}
             return _error(f"未知的导出类型：{kind}")
     except (ValueError, zipfile.BadZipFile, sqlite3.Error) as error:

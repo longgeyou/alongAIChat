@@ -99,9 +99,15 @@ export const exportData = async (input: {
   return response.blob()
 }
 
+export type ImportMode = 'overwrite' | 'merge'
+
 export type ImportResult = {
   ok: boolean
   kind: 'full' | 'user' | 'sessions'
+  mode?: ImportMode
+  merged?: boolean
+  usersAdded?: number
+  usersMerged?: number
   backup?: string
   name?: string
   imported?: number
@@ -110,9 +116,10 @@ export type ImportResult = {
   reload?: boolean
 }
 
-export const importData = async (file: File): Promise<ImportResult> => {
+export const importData = async (file: File, mode: ImportMode = 'overwrite'): Promise<ImportResult> => {
   const form = new FormData()
   form.append('file', file)
+  form.append('mode', mode)
   let response: Response
   try {
     response = await fetch(apiUrl('/api/data/import'), { method: 'POST', body: form })

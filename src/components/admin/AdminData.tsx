@@ -1,12 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslate } from '../../i18n/index.js'
 import { errorText } from '../../services/backend.js'
-import {
-  clearHistory,
-  exportHistory,
-  exportHistoryText,
-  importHistory,
-} from '../../services/chat/backup.js'
+import { clearHistory, exportHistoryText } from '../../services/chat/backup.js'
 import { useChatStore } from '../../services/chat/store.js'
 import {
   backupDownloadHref,
@@ -19,6 +14,7 @@ import {
   type BackupItem,
   type ExportFormat,
   type ExportScope,
+  type ImportMode,
 } from '../../services/data.js'
 import { useUsers } from '../../services/users.js'
 import { showToast } from '../base/toastState.js'
@@ -73,8 +69,8 @@ export const AdminData = ({ siderCollapsed = false }: { siderCollapsed?: boolean
   const [historyBusy, setHistoryBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const dbFileRef = useRef<HTMLInputElement>(null)
+  const importModeRef = useRef<ImportMode>('overwrite')
   const confirmDialog = useConfirm()
-  const historyFileRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     if (!targetUserId && activeUserId) {
@@ -118,27 +114,43 @@ export const AdminData = ({ siderCollapsed = false }: { siderCollapsed?: boolean
     }
   }
 
-  const importDatabase = (file: File) => {
+  const pickImportFile = (mode: ImportMode) => {
+    importModeRef.current = mode
+    dbFileRef.current?.click()
+  }
+
+  const importDatabase = (file: File, mode: ImportMode) => {
     confirmDialog.ask({
       title: t('dataImportSection'),
-      message: t('dataImportConfirm', { name: file.name }),
-      confirmLabel: t('dataImportAction'),
+      message:
+        mode === 'merge'
+          ? t('dataImportConfirmMerge', { name: file.name })
+          : t('dataImportConfirm', { name: file.name }),
+      confirmLabel: mode === 'merge' ? t('dataImportMerge') : t('dataImportOverwrite'),
       cancelLabel: t('cancel'),
-      onConfirm: () => performImportDatabase(file),
+      onConfirm: () => performImportDatabase(file, mode),
     })
   }
 
-  const performImportDatabase = async (file: File) => {
+  const performImportDatabase = async (file: File, mode: ImportMode) => {
     setImportingDb(true)
     setError(null)
     try {
-      const result = await importData(file)
+      const result = await importData(file, mode)
       const message =
         result.kind === 'user'
-          ? t('dataImportUserDone', { name: result.name ?? '', count: result.sessions ?? 0 })
+          ? result.merged
+            ? t('dataImportUserMerged', { name: result.name ?? '', count: result.sessions ?? 0 })
+            : t('dataImportUserDone', { name: result.name ?? '', count: result.sessions ?? 0 })
           : result.kind === 'sessions'
             ? t('dataImportSessionsDone', { count: result.imported ?? 0 })
-            : t('dataImportFullDone', { backup: result.backup ?? '' })
+            : result.mode === 'merge'
+              ? t('dataImportFullMerged', {
+                  usersAdded: result.usersAdded ?? 0,
+                  usersMerged: result.usersMerged ?? 0,
+                  sessions: result.sessions ?? 0,
+                })
+              : t('dataImportFullDone', { backup: result.backup ?? '' })
       showToast({ key: 'dataImportDone', params: { message } })
       window.setTimeout(() => window.location.reload(), 900)
     } catch (importError) {
@@ -221,19 +233,6 @@ export const AdminData = ({ siderCollapsed = false }: { siderCollapsed?: boolean
     }
   }
 
-  const exportAllHistory = async () => {
-    setHistoryBusy(true)
-    setError(null)
-    try {
-      const { name, blob } = await exportHistory()
-      downloadBlob(name, blob)
-    } catch (historyError) {
-      setError(errorText(historyError))
-    } finally {
-      setHistoryBusy(false)
-    }
-  }
-
   const exportAllText = async () => {
     setHistoryBusy(true)
     setError(null)
@@ -243,29 +242,6 @@ export const AdminData = ({ siderCollapsed = false }: { siderCollapsed?: boolean
     } catch (historyError) {
       setError(errorText(historyError))
     } finally {
-      setHistoryBusy(false)
-    }
-  }
-
-  const importHistoryFile = (file: File) => {
-    confirmDialog.ask({
-      title: t('importHistoryLabel'),
-      message: t('dataHistoryImportConfirm', { name: file.name }),
-      confirmLabel: t('dataImportAction'),
-      cancelLabel: t('cancel'),
-      onConfirm: () => performImportHistory(file),
-    })
-  }
-
-  const performImportHistory = async (file: File) => {
-    setHistoryBusy(true)
-    setError(null)
-    try {
-      await importHistory(file)
-      showToast({ key: 'dataHistoryImportDone' })
-      window.setTimeout(() => window.location.reload(), 900)
-    } catch (historyError) {
-      setError(errorText(historyError))
       setHistoryBusy(false)
     }
   }
@@ -396,19 +372,28 @@ export const AdminData = ({ siderCollapsed = false }: { siderCollapsed?: boolean
               const file = event.target.files?.[0]
               event.target.value = ''
               if (file) {
-                void importDatabase(file)
+                importDatabase(file, importModeRef.current)
               }
             }}
           />
           <div className={styles.rowActions}>
             <button
               type="button"
-              className={styles.btn}
+              className={`${styles.btn} ${styles.btnDanger}`}
               disabled={anyBusy}
-              onClick={() => dbFileRef.current?.click()}
+              onClick={() => pickImportFile('overwrite')}
             >
               {importingDb ? <Spinner /> : <IconUploadOutline14 />}
-              {t('dataImportChoose')}
+              {t('dataImportOverwrite')}
+            </button>
+            <button
+              type="button"
+              className={styles.btn}
+              disabled={anyBusy}
+              onClick={() => pickImportFile('merge')}
+            >
+              {importingDb ? <Spinner /> : <IconUploadOutline14 />}
+              {t('dataImportMerge')}
             </button>
           </div>
         </div>
@@ -479,26 +464,6 @@ export const AdminData = ({ siderCollapsed = false }: { siderCollapsed?: boolean
             <IconDownloadOutline16 />
           </span>
           <div className={styles.toolMain}>
-            <div className={styles.toolTitle}>{t('exportAllLabel')}</div>
-            <div className={styles.toolDesc}>{t('historyExportDescription')}</div>
-          </div>
-          <div className={styles.rowActions}>
-            <button
-              type="button"
-              className={styles.btn}
-              disabled={anyBusy || !hasSessions}
-              onClick={() => void exportAllHistory()}
-            >
-              <IconDownloadOutline16 />
-              {t('exportAllDownload')}
-            </button>
-          </div>
-        </div>
-        <div className={styles.toolCard}>
-          <span className={styles.toolIcon}>
-            <IconDownloadOutline16 />
-          </span>
-          <div className={styles.toolMain}>
             <div className={styles.toolTitle}>{t('exportTextLabel')}</div>
             <div className={styles.toolDesc}>{t('historyExportTextDescription')}</div>
           </div>
@@ -511,39 +476,6 @@ export const AdminData = ({ siderCollapsed = false }: { siderCollapsed?: boolean
             >
               <IconDownloadOutline16 />
               {t('exportTextDownload')}
-            </button>
-          </div>
-        </div>
-        <div className={styles.toolCard}>
-          <span className={styles.toolIcon}>
-            <IconUploadOutline14 />
-          </span>
-          <div className={styles.toolMain}>
-            <div className={styles.toolTitle}>{t('importHistoryLabel')}</div>
-            <div className={styles.toolDesc}>{t('dataHistoryImportDescription')}</div>
-          </div>
-          <input
-            ref={historyFileRef}
-            type="file"
-            accept=".zip"
-            hidden
-            onChange={(event) => {
-              const file = event.target.files?.[0]
-              event.target.value = ''
-              if (file) {
-                void importHistoryFile(file)
-              }
-            }}
-          />
-          <div className={styles.rowActions}>
-            <button
-              type="button"
-              className={styles.btn}
-              disabled={anyBusy}
-              onClick={() => historyFileRef.current?.click()}
-            >
-              <IconUploadOutline14 />
-              {t('dataImportChoose')}
             </button>
           </div>
         </div>
