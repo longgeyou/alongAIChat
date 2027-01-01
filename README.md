@@ -19,7 +19,7 @@ A local-first AI chat workbench that talks to both the **DeepSeek cloud API** an
 - **Local user spaces**: no password or login, only data isolation; each user has separate sessions, groups, files and view settings.
 - **Themes**: light / dark / pixel / cyber / system; brand color derived from the chosen icon (elegant cat + 7 fruits); fonts: default / LXGW WenKai / STKaiti / Microsoft YaHei; Chinese and English UI.
 - **Windows desktop launcher alongAIChat**: clean minimal UI with Start server / Open Web UI / Stop server and port settings, showing status, URL and log directory; stays in the system tray.
-- **Users and LAN access**: default `admin` account (administrator, cannot be deleted); local `127.0.0.1` access needs no login; enable LAN access in Users → LAN access (auto-detected interfaces, custom port) — LAN devices must sign in with username and password (3-128 chars), members can only chat, admin pages are restricted to administrators.
+- **Users and LAN access**: default `admin` account (administrator, cannot be deleted); local `127.0.0.1` access needs no login; manage LAN access in Users → LAN access (active / available network lists, click Start to restart the backend and open LAN access) — LAN devices must sign in with username and password (3-128 chars), members can only chat, admin pages are restricted to administrators.
 - **DeepSeek Model page**: standalone page to set the API key (encrypted in the database) and enable / disable cloud models.
 - **Data and attachment management**: export databases / packages (all or per user, ZIP or `.db`), import, and manage backups (download / delete / restore); attachment manager in Backend (per-user, single / batch / clear); multi-select chats can be exported as a database (ZIP or `.db`).
 - **Ollama web search**: built-in keyless search (Bing / DuckDuckGo scraping) with a `web_fetch` tool, toggled on the Ollama page; streaming timeouts and upstream errors now terminate replies instead of hanging.
@@ -105,7 +105,7 @@ pyinstaller --noconfirm --clean --onefile --windowed --name "alongAIChat" ^
   --hidden-import "pystray._win32" launcher.py
 ```
 
-Copy `scripts/dist/alongAIChat.exe` to the project root or Desktop (excluded from git; grab it from Releases). The launcher offers Start server / Open Web UI / Stop server, port settings, status, URL and log directory; closing the window hides it to the system tray. Config is stored in `%APPDATA%\bosimaoyou-launcher\config.json`.
+Copy `scripts/dist/alongAIChat.exe` to the project root or Desktop (excluded from git; grab it from Releases). The launcher offers Start / Restart server / Open Web UI / Stop server, port settings (auto-saved on blur), status, URL and log directory; closing the window hides it to the system tray. Config is stored in `%APPDATA%\bosimaoyou-launcher\config.json`.
 
 ## Data and security
 

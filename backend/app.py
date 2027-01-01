@@ -5,6 +5,10 @@ import json
 import logging
 import os
 import socket
+import subprocess
+import sys
+import threading
+import time
 import logging.handlers
 import uuid
 from contextlib import asynccontextmanager
@@ -261,6 +265,14 @@ def _ipv4_interfaces() -> list[dict[str, str]]:
     ]
 
 
+def _local_port() -> int:
+    raw = os.environ.get("CHAT_DEMO_LOCAL_PORT") or os.environ.get("CHAT_DEMO_PORT") or "8000"
+    try:
+        return int(raw)
+    except ValueError:
+        return 8000
+
+
 @app.get("/api/lan")
 async def get_lan() -> dict[str, Any]:
     return {
@@ -270,6 +282,7 @@ async def get_lan() -> dict[str, Any]:
             "host": os.environ.get("CHAT_DEMO_HOST", "127.0.0.1"),
             "port": int(os.environ.get("CHAT_DEMO_PORT", "8000")),
         },
+        "localPort": _local_port(),
     }
 
 
@@ -296,6 +309,91 @@ async def put_lan(request: Request) -> Any:
         "interfaces": _ipv4_interfaces(),
         "restartRequired": True,
     }
+
+
+_restart_lock = threading.Lock()
+
+
+def _start_new_server_process() -> None:
+    """以相同启动参数派生新的后端进程（网页端切换局域网访问后使用）。"""
+    env = os.environ.copy()
+    env["ALONG_RESTART_DELAY"] = "1.0"
+    # 避免上次启动写入的监听地址/端口覆盖本次根据数据库配置重新计算的监听地址
+    env.pop("CHAT_DEMO_HOST", None)
+    env.pop("CHAT_DEMO_PORT", None)
+    # PyInstaller onefile 会通过环境变量告知子进程复用旧的解包目录，派生新进程前需清理
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    for key in list(env):
+        if key.startswith("_PYI_") or key.startswith("_MEIPASS"):
+            env.pop(key, None)
+    args = sys.argv[1:]
+    if getattr(sys, "frozen", False):
+        command = [sys.executable, *args]
+        cwd = os.path.dirname(os.path.abspath(sys.executable))
+    else:
+        command = [sys.executable, os.path.abspath(sys.argv[0]), *args]
+        cwd = os.getcwd()
+    logger.info("重启服务器：启动新进程 %s（cwd=%s）", command, cwd)
+    try:
+        child_log_path = config.DATA_DIR / "server-restart.log"
+        child_log_path.parent.mkdir(parents=True, exist_ok=True)
+        child_out = open(child_log_path, "ab")
+    except OSError:
+        child_log_path = None
+        child_out = subprocess.DEVNULL
+    try:
+        if os.name == "nt":
+            flags = getattr(subprocess, "DETACHED_PROCESS", 8) | getattr(
+                subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200
+            )
+            child = subprocess.Popen(
+                command,
+                cwd=cwd,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=child_out,
+                stderr=subprocess.STDOUT,
+                close_fds=True,
+                creationflags=flags,
+            )
+        else:
+            child = subprocess.Popen(
+                command,
+                cwd=cwd,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=child_out,
+                stderr=subprocess.STDOUT,
+                close_fds=True,
+                start_new_session=True,
+            )
+        logger.info("新进程已启动：pid=%s", child.pid)
+    finally:
+        if child_log_path is not None:
+            child_out.close()
+
+
+@app.post("/api/lan/restart")
+async def post_lan_restart() -> Any:
+    """保存局域网配置后重启后端进程使其监听新地址/端口。"""
+    if not _restart_lock.acquire(blocking=False):
+        return error("服务器正在重启中，请稍候", 409)
+    lan = settings_store.get_lan_config()
+    next_port = int(lan["port"]) if lan.get("enabled") else _local_port()
+
+    def worker() -> None:
+        time.sleep(0.45)
+        try:
+            _start_new_server_process()
+        except Exception as exc:  # pragma: no cover - 环境异常时恢复服务
+            logger.exception("重启服务器失败：%s", exc)
+            _restart_lock.release()
+            return
+        time.sleep(0.15)
+        os._exit(0)
+
+    threading.Thread(target=worker, daemon=True).start()
+    return {"ok": True, "restarting": True, "port": next_port}
 
 
 # ---------------- 分组与侧栏布局 ----------------

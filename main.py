@@ -33,6 +33,13 @@ def main() -> None:
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args()
 
+    delay_raw = os.environ.pop("ALONG_RESTART_DELAY", "")
+    if delay_raw:
+        try:
+            time.sleep(max(0.0, min(10.0, float(delay_raw))))
+        except ValueError:
+            pass
+
     if getattr(sys, "frozen", False):
         root = os.path.dirname(os.path.abspath(sys.executable))
     else:
@@ -47,6 +54,26 @@ def main() -> None:
     except Exception:
         lan = {"enabled": False, "host": "", "port": 8000}
 
+    # 记录本地端口，供网页端切换局域网开关后重启时恢复使用
+    saved_local_port = os.environ.get("CHAT_DEMO_LOCAL_PORT")
+    if args.port is not None:
+        local_port = int(args.port)
+    elif saved_local_port:
+        try:
+            local_port = int(saved_local_port)
+        except ValueError:
+            local_port = 8000
+    else:
+        try:
+            local_port = int(os.environ.get("CHAT_DEMO_PORT", "8000"))
+        except ValueError:
+            local_port = 8000
+    os.environ["CHAT_DEMO_LOCAL_PORT"] = str(local_port)
+    try:
+        (config.DATA_DIR / "server.pid").write_text(str(os.getpid()), encoding="utf-8")
+    except OSError:
+        pass
+
     if lan.get("enabled"):
         # 启用局域网：监听所有网卡，保证本机 127.0.0.1 与局域网地址同时可用；端口以页面配置为准
         host = "0.0.0.0"
@@ -55,7 +82,7 @@ def main() -> None:
         display = f"http://{lan_host}:{port}（局域网访问需登录） · 本机 http://127.0.0.1:{port}"
     else:
         host = args.host or os.environ.get("CHAT_DEMO_HOST") or "127.0.0.1"
-        port = args.port or int(os.environ.get("CHAT_DEMO_PORT", "8000"))
+        port = local_port
         display = f"http://{host}:{port}"
 
     os.environ["CHAT_DEMO_HOST"] = host

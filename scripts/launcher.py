@@ -421,11 +421,45 @@ class BackendManager:
                 except OSError:
                     pass
         self._close_log()
+        self._kill_pid_file()
         deadline = time.time() + 4
         while time.time() < deadline:
             if not self.health(timeout=0.4):
                 break
             time.sleep(0.2)
+
+    def _kill_pid_file(self) -> None:
+        """网页端重启后服务进程可能已脱离管理器跟踪，按 pid 文件兜底关闭。"""
+        base = self.server_exe.parent if self.server_exe is not None else self.project_dir
+        pid_path = base / "data" / "server.pid"
+        try:
+            raw = pid_path.read_text(encoding="utf-8").strip()
+            pid = int(raw)
+        except (OSError, ValueError):
+            return
+        if pid <= 0:
+            return
+        if IS_WINDOWS:
+            try:
+                check = subprocess.run(
+                    ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+                    capture_output=True,
+                    creationflags=CREATE_NO_WINDOW,
+                )
+                output = (check.stdout or b"").lower()
+                if b"python" in output or b"alongaichat" in output:
+                    subprocess.run(
+                        ["taskkill", "/PID", str(pid), "/T", "/F"],
+                        capture_output=True,
+                        creationflags=CREATE_NO_WINDOW,
+                    )
+            except OSError:
+                pass
+        else:
+            try:
+                os.kill(pid, 15)
+            except OSError:
+                pass
 
     def fetch_users(self) -> dict:
         with urllib.request.urlopen(self.url("/api/users"), timeout=5.0) as response:
@@ -468,8 +502,8 @@ class LauncherApp:
         self.hint_label: tk.Label | None = None
         self.log_label: tk.Label | None = None
         self.port_entry: tk.Entry | None = None
-        self.btn_save_port: tk.Button | None = None
         self.btn_start: tk.Button | None = None
+        self.btn_restart: tk.Button | None = None
         self.btn_open: tk.Button | None = None
         self.btn_stop: tk.Button | None = None
 
@@ -482,7 +516,7 @@ class LauncherApp:
                 root.iconbitmap(default=str(icon_path))
             except tk.TclError:
                 pass
-        self._center_window(480, 560)
+        self._center_window(480, 590)
         self._build_ui()
         self.refresh_ui()
         root.protocol("WM_DELETE_WINDOW", self.hide_window)
@@ -513,12 +547,15 @@ class LauncherApp:
             font=font(10),
         ).pack(pady=(0, 18))
 
-        actions = tk.Frame(body, bg=COLOR_BG, width=280, height=150)
+        actions = tk.Frame(body, bg=COLOR_BG, width=280, height=186)
         actions.pack_propagate(False)
         actions.pack(pady=(0, 6))
 
         self.btn_start = self._big_button(actions, "启动服务器", self.start_clicked, "primary")
         self.btn_start.pack(fill="x", pady=(0, 8), ipady=7)
+
+        self.btn_restart = self._big_button(actions, "重启服务器", self.restart_clicked, "light")
+        self.btn_restart.pack(fill="x", pady=(0, 8), ipady=7)
 
         self.btn_open = self._big_button(actions, "打开 Web 界面", self.open_web_clicked, "light")
         self.btn_open.pack(fill="x", pady=(0, 8), ipady=7)
@@ -556,24 +593,9 @@ class LauncherApp:
             justify="center",
         )
         self.port_entry.pack(side="left", ipady=4)
-        self.btn_save_port = tk.Button(
-            port_row,
-            text="保存",
-            command=self.save_port_clicked,
-            font=font(9),
-            bg=COLOR_WHITE,
-            fg=COLOR_TEXT,
-            activebackground="#F3F4F6",
-            activeforeground=COLOR_TEXT,
-            relief="flat",
-            bd=0,
-            highlightthickness=1,
-            highlightbackground=COLOR_BORDER,
-            cursor="hand2",
-            padx=10,
-            pady=3,
-        )
-        self.btn_save_port.pack(side="left", padx=(8, 0))
+        self.port_entry.bind("<FocusOut>", self._on_port_focus_out)
+        self.port_entry.bind("<Return>", self._on_port_enter)
+        self.root.bind_all("<Button-1>", self._on_global_click, add="+")
 
         self.hint_label = tk.Label(
             body, text="", bg=COLOR_BG, fg=COLOR_SUBTLE, font=font(8), wraplength=420, justify="center"
@@ -678,6 +700,8 @@ class LauncherApp:
                 text, color = "正在启动服务器…", COLOR_AMBER
             elif mode == "stopping":
                 text, color = "正在停止服务器…", COLOR_AMBER
+            elif mode == "restarting":
+                text, color = "正在重启服务器…", COLOR_AMBER
             else:
                 text, color = "服务器已启动", COLOR_GREEN
             self.status_label.configure(text=text, fg=color)
@@ -692,21 +716,15 @@ class LauncherApp:
                     text=f"网页端已开启局域网访问，实际监听端口为 {lan['port']}（可在用户管理页修改）"
                 )
             else:
-                self.hint_label.configure(text="修改端口后点击「启动服务器」生效")
+                self.hint_label.configure(text="修改端口后点击其他位置自动保存，下次启动生效")
 
         self._set_button(self.btn_start, stopped, "primary")
+        self._set_button(self.btn_restart, running, "light")
         self._set_button(self.btn_open, running, "light")
         self._set_button(self.btn_stop, running, "danger")
 
         if self.port_entry is not None:
             self.port_entry.configure(state="disabled" if not stopped else "normal")
-        if self.btn_save_port is not None:
-            if stopped:
-                self.btn_save_port.configure(state="normal", fg=COLOR_TEXT, cursor="hand2")
-            else:
-                self.btn_save_port.configure(
-                    state="disabled", fg=COLOR_DISABLED_FG, cursor="arrow"
-                )
 
         if self.tray_icon is not None:
             try:
@@ -735,25 +753,52 @@ class LauncherApp:
 
     # ---------- 操作 ----------
 
-    def save_port_clicked(self) -> None:
+    def commit_port(self, notify_invalid: bool = False) -> bool:
+        """失焦或点击其他位置时静默保存端口，不移动输入框光标。"""
+        if self.port_entry is None or self.mode != "stopped":
+            return True
         raw = self.port_var.get().strip()
         try:
             port = int(raw)
         except ValueError:
-            messagebox.showwarning("端口无效", "端口必须是 1–65535 的整数。", parent=self.root)
+            port = 0
+        valid = 1 <= port <= 65535
+        if self.port_entry is not None:
+            self.port_entry.configure(highlightbackground=COLOR_BORDER if valid else COLOR_RED)
+        if not valid:
+            if notify_invalid:
+                messagebox.showwarning("端口无效", "端口必须是 1–65535 的整数。", parent=self.root)
+            return False
+        if port != self.config.get("port") or port != self.manager.port:
+            self.config["port"] = port
+            self.manager.port = port
+            self.manager.active_port = effective_port(self.project_dir, port)
+            save_config(self.config)
+            if self.url_label is not None:
+                self.url_label.configure(text=self._display_url())
+        return True
+
+    def _on_port_focus_out(self, _event=None) -> None:
+        self.commit_port(notify_invalid=False)
+
+    def _on_port_enter(self, _event=None) -> None:
+        self.commit_port(notify_invalid=False)
+
+    def _on_global_click(self, event) -> None:
+        if self.mode != "stopped":
             return
-        if not 1 <= port <= 65535:
-            messagebox.showwarning("端口无效", "端口必须在 1–65535 之间。", parent=self.root)
+        if self.port_entry is not None and event.widget is self.port_entry:
             return
-        self.config["port"] = port
-        self.manager.port = port
-        self.manager.active_port = effective_port(self.project_dir, port)
-        save_config(self.config)
-        self.refresh_ui()
-        messagebox.showinfo("已保存", f"服务器端口已设置为 {port}。", parent=self.root)
+        self.root.after_idle(self._commit_port_on_click)
+
+    def _commit_port_on_click(self) -> None:
+        if not self.exiting and self.mode == "stopped":
+            self.commit_port(notify_invalid=False)
 
     def start_clicked(self) -> None:
         if self.mode != "stopped":
+            return
+        if not self.commit_port(notify_invalid=True):
             return
         self.mode = "starting"
         self.refresh_ui()
@@ -783,6 +828,41 @@ class LauncherApp:
         self.refresh_ui()
         short = message if len(message) <= 600 else message[:600] + "…"
         messagebox.showerror("启动失败", short, parent=self.root)
+
+    def restart_clicked(self) -> None:
+        if self.mode != "running":
+            return
+        if not self.commit_port(notify_invalid=False):
+            pass
+        self.mode = "restarting"
+        self.refresh_ui()
+        threading.Thread(target=self._restart_worker, daemon=True).start()
+
+    def _restart_worker(self) -> None:
+        mode = "error"
+        message = ""
+        try:
+            self.manager.stop()
+            self.manager.start()
+            self.manager.wait_ready(timeout=30)
+            mode = "running"
+        except Exception as error:
+            message = str(error)
+            try:
+                self.manager.stop()
+            except Exception:
+                pass
+        self.post(lambda: self._on_restarted(mode, message))
+
+    def _on_restarted(self, mode: str, message: str) -> None:
+        if mode == "running":
+            self.mode = "running"
+            self.refresh_ui()
+            return
+        self.mode = "stopped"
+        self.refresh_ui()
+        short = message if len(message) <= 600 else message[:600] + "…"
+        messagebox.showerror("重启失败", short, parent=self.root)
 
     def stop_clicked(self) -> None:
         if self.mode != "running":
@@ -845,6 +925,9 @@ class LauncherApp:
         def tray_start(icon, item):
             self.post(self.start_clicked)
 
+        def tray_restart(icon, item):
+            self.post(self.restart_clicked)
+
         def tray_stop(icon, item):
             self.post(self.stop_clicked)
 
@@ -855,6 +938,7 @@ class LauncherApp:
             pystray.MenuItem("显示窗口", tray_show, default=True),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("启动服务器", tray_start),
+            pystray.MenuItem("重启服务器", tray_restart),
             pystray.MenuItem("停止服务器", tray_stop),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("退出程序", tray_exit),
@@ -867,7 +951,7 @@ class LauncherApp:
             self._finish_exit()
 
     def exit_app(self) -> None:
-        if self.mode in ("starting", "stopping"):
+        if self.mode in ("starting", "stopping", "restarting"):
             messagebox.showinfo("提示", "服务器状态正在切换，请稍候再退出。", parent=self.root)
             return
         if self.mode == "running":

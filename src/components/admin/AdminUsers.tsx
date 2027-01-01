@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react'
+import { createPortal } from 'react-dom'
 import { useTranslate } from '../../i18n/index.js'
 import { errorText } from '../../services/backend.js'
 import {
@@ -17,13 +18,25 @@ import {
   IconCheckOutline16,
   IconEditOutline16,
   IconGlobeLanguageOutline14,
+  IconLinkOutline16,
+  IconPlayMediaOutline16,
   IconPlusOutline16,
+  IconRefreshOutline16,
+  IconRightUpOutline14,
+  IconSettingsOutline16,
+  IconStopFill16,
   IconTrashOutline16,
   IconUsersOutline16,
 } from '../base/icons.js'
 import { Modal } from '../base/Modal.js'
-import { fetchLanConfig, saveLanConfig, type LanPayload } from '../../services/lan.js'
-import { PageHeader, SectionHead, StatCard } from './AdminCommon.js'
+import { useAnchoredPosition, useDismiss } from '../base/anchored.js'
+import {
+  fetchLanConfig,
+  restartLanServer,
+  saveLanConfig,
+  type LanPayload,
+} from '../../services/lan.js'
+import { PageHeader, SectionHead, StatCard, StateCard } from './AdminCommon.js'
 import styles from './Admin.module.css'
 
 const AVATAR_TONES = [
@@ -459,169 +472,441 @@ export const AdminUsers = ({ siderCollapsed = false }: { siderCollapsed?: boolea
 }
 
 
-/** 局域网访问设置：启用/关闭、网卡地址（IPv4）与端口，保存后需重启服务生效。 */
+/** 等待服务器在新端口恢复响应；成功后跳转到新地址（同端口则刷新页面）。 */
+const waitForServerReady = async (port: number, timeoutMs = 30000): Promise<void> => {
+  const startedAt = Date.now()
+  const base = `${window.location.protocol}//${window.location.hostname}:${port}`
+  await new Promise((resolve) => window.setTimeout(resolve, 1500))
+  while (Date.now() - startedAt < timeoutMs) {
+    try {
+      const controller = new AbortController()
+      const timer = window.setTimeout(() => controller.abort(), 1500)
+      try {
+        await fetch(`${base}/api/health?t=${Date.now()}`, {
+          mode: 'no-cors',
+          cache: 'no-store',
+          signal: controller.signal,
+        })
+      } finally {
+        window.clearTimeout(timer)
+      }
+      if (port !== Number(window.location.port)) {
+        window.location.href = `${base}/`
+      } else {
+        window.location.reload()
+      }
+      return
+    } catch {
+      await new Promise((resolve) => window.setTimeout(resolve, 800))
+    }
+  }
+  throw new Error('wait-timeout')
+}
+
+/** 局域网访问：类似 Ollama 本地页的「启动中的网段 / 可用的网段」列表。 */
 const AdminLanSettings = () => {
   const t = useTranslate()
   const [data, setData] = useState<LanPayload | null>(null)
-  const [enabled, setEnabled] = useState(false)
-  const [host, setHost] = useState('')
-  const [port, setPort] = useState('8000')
   const [loading, setLoading] = useState(true)
-  const [saving, setSaving] = useState(false)
-  const [saved, setSaved] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [editing, setEditing] = useState<{ address: string } | null>(null)
+  const [portInput, setPortInput] = useState('8000')
+  const [portError, setPortError] = useState<string | null>(null)
+  const [portSaving, setPortSaving] = useState(false)
+  const {
+    anchorRef: portAnchorRef,
+    floatingRef: portFloatingRef,
+    position: portPosition,
+  } = useAnchoredPosition<HTMLButtonElement, HTMLDivElement>(editing !== null, {
+    side: 'bottom',
+    align: 'end',
+    offset: 8,
+    measureKey: portError,
+  })
+  useDismiss(editing !== null, [portAnchorRef, portFloatingRef], () => {
+    if (!portSaving) {
+      setEditing(null)
+      setPortError(null)
+    }
+  })
 
-  useEffect(() => {
-    let cancelled = false
-    void fetchLanConfig()
-      .then((payload) => {
-        if (cancelled) {
-          return
-        }
-        setData(payload)
-        setEnabled(payload.config.enabled)
-        setHost(payload.config.host || payload.interfaces[0]?.address || '0.0.0.0')
-        setPort(String(payload.config.port))
-        setError(null)
-      })
-      .catch((loadError: unknown) => {
-        if (!cancelled) {
-          setError(errorText(loadError))
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setLoading(false)
-        }
-      })
-    return () => {
-      cancelled = true
+  const load = useCallback(async () => {
+    setLoading(true)
+    try {
+      const payload = await fetchLanConfig()
+      setData(payload)
+      setError(null)
+    } catch (loadError) {
+      setError(errorText(loadError))
+    } finally {
+      setLoading(false)
     }
   }, [])
 
-  const save = async () => {
-    if (saving) {
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  const config = data?.config
+  const current = data?.current
+  const actualActive = current?.host === '0.0.0.0' || current?.host === '::'
+  const activeHost = config?.host || '0.0.0.0'
+  const pendingRestart =
+    Boolean(config?.enabled) &&
+    (current?.port !== config?.port || current?.host !== '0.0.0.0')
+
+  const available = useMemo(() => {
+    const rows = [...(data?.interfaces ?? [])]
+    const host = data?.config.host
+    if (host && !rows.some((item) => item.address === host)) {
+      rows.unshift({ address: host, label: host })
+    }
+    if (!rows.some((item) => item.address === '0.0.0.0')) {
+      rows.push({ address: '0.0.0.0', label: t('lanAllInterfaces') })
+    }
+    return rows
+  }, [data, t])
+
+  const rowLabel = (address: string, label?: string) =>
+    address === '0.0.0.0' ? t('lanAllInterfaces') : label && label !== address ? label : address
+
+  const openWeb = (address?: string) => {
+    if (!config) {
       return
     }
-    const portNumber = Number(port)
-    if (!Number.isInteger(portNumber) || portNumber < 1 || portNumber > 65535) {
-      setError(t('lanPortInvalid'))
+    const host = address && address !== '0.0.0.0' ? address : window.location.hostname || '127.0.0.1'
+    const port = config.port
+    window.open(`${window.location.protocol}//${host}:${port}/`, '_blank', 'noopener')
+  }
+
+  const restartAndWait = async (busyKey: string, nextConfig?: typeof config) => {
+    if (!nextConfig && !config) {
       return
     }
-    if (enabled && !host.trim()) {
-      setError(t('lanHostRequired'))
-      return
-    }
-    setSaving(true)
+    setBusy(busyKey)
     setError(null)
-    setSaved(false)
+    setNotice(t('lanRestartingNotice'))
     try {
-      const result = await saveLanConfig({ enabled, host: host.trim() || '0.0.0.0', port: portNumber })
-      setData((previous) => (previous ? { ...previous, config: result.config } : previous))
-      setSaved(true)
-    } catch (saveError) {
-      setError(errorText(saveError))
-    } finally {
-      setSaving(false)
+      if (nextConfig) {
+        const saved = await saveLanConfig(nextConfig)
+        setData((previous) =>
+          previous ? { ...previous, config: saved.config, interfaces: saved.interfaces } : previous
+        )
+      }
+      const result = await restartLanServer()
+      await waitForServerReady(result.port)
+    } catch (failure) {
+      setBusy(null)
+      setNotice(null)
+      setError(
+        failure instanceof Error && failure.message === 'wait-timeout'
+          ? t('lanRestartTimeout')
+          : errorText(failure)
+      )
     }
   }
 
-  const addresses = (data?.interfaces ?? []).map((item) => item.address)
+  const startRow = (address: string) => {
+    if (!config || busy) {
+      return
+    }
+    void restartAndWait(`start:${address}`, {
+      enabled: true,
+      host: address,
+      port: config.port,
+    })
+  }
+
+  const stopLan = () => {
+    if (!config || busy) {
+      return
+    }
+    void restartAndWait('stop', {
+      enabled: false,
+      host: config.host || '',
+      port: config.port,
+    })
+  }
+
+  const restartLan = () => {
+    if (!config || busy) {
+      return
+    }
+    void restartAndWait('restart')
+  }
+
+  const openPortEditor = (address: string, anchor: HTMLButtonElement | null) => {
+    if (!config) {
+      return
+    }
+    portAnchorRef.current = anchor
+    setEditing({ address })
+    setPortInput(String(config.port))
+    setPortError(null)
+  }
+
+  const savePort = async () => {
+    if (!config || !editing || portSaving) {
+      return
+    }
+    const port = Number(portInput.trim())
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      setPortError(t('lanPortInvalid'))
+      return
+    }
+    setPortSaving(true)
+    setPortError(null)
+    try {
+      const saved = await saveLanConfig({
+        enabled: config.enabled,
+        host: config.host || editing.address,
+        port,
+      })
+      setData((previous) =>
+        previous ? { ...previous, config: saved.config, interfaces: saved.interfaces } : previous
+      )
+      setEditing(null)
+    } catch (failure) {
+      setPortError(errorText(failure))
+    } finally {
+      setPortSaving(false)
+    }
+  }
+
+  const portSummary = (address: string) =>
+    t('lanPortSummary', { address, port: config?.port ?? 8000 })
+
+  if (loading && !data) {
+    return (
+      <>
+        <SectionHead icon={<IconGlobeLanguageOutline14 />} title={t('lanSectionTitle')} />
+        <StateCard icon={<IconGlobeLanguageOutline14 />} title={t('lanLoading')} />
+      </>
+    )
+  }
+
+  if (!data || !config) {
+    return (
+      <>
+        <SectionHead icon={<IconGlobeLanguageOutline14 />} title={t('lanSectionTitle')} />
+        <StateCard
+          icon={<IconGlobeLanguageOutline14 />}
+          title={error ? error : t('lanLoading')}
+          actions={
+            <Button variant="outlined" size="s" onClick={() => void load()}>
+              {t('retry')}
+            </Button>
+          }
+        />
+      </>
+    )
+  }
 
   return (
     <>
-      <SectionHead icon={<IconGlobeLanguageOutline14 />} title={t('lanSectionTitle')} />
-      <div className={`${styles.card} ${styles.cardPad}`}>
-        <p className={styles.formHint}>{t('lanSectionDesc')}</p>
-        {loading ? null : (
-          <>
-            <div className={styles.lanRow}>
-              <span className={styles.fieldLabel}>{t('lanEnableLabel')}</span>
-              <div className={styles.lanControl}>
+      <SectionHead
+        icon={<IconGlobeLanguageOutline14 />}
+        title={t('lanRunningSection')}
+        count={actualActive ? 1 : 0}
+      />
+      {!actualActive ? (
+        <StateCard
+          icon={<IconGlobeLanguageOutline14 />}
+          title={t('lanNoRunning')}
+          text={t('lanNoRunningText')}
+        />
+      ) : (
+        <div className={styles.rowList}>
+          <div className={styles.rowCard}>
+            <span className={`${styles.statusDot} ${styles.statusDotOn}`} />
+            <div className={styles.rowMain}>
+              <div className={styles.rowName}>
+                {rowLabel(activeHost)}
+                {pendingRestart ? <span className={styles.tag}>{t('lanPendingRestart')}</span> : null}
+              </div>
+              <div className={styles.rowSub}>
+                {t('lanRunningSub', { port: current?.port ?? config.port })}
+              </div>
+            </div>
+            <div className={styles.rowMeta}>
+              <button
+                type="button"
+                className={`${styles.metaButton} ${styles.summaryAction}`}
+                title={t('lanPortEditHint')}
+                aria-label={t('lanPortEditHint')}
+                onClick={(event) => openPortEditor(activeHost, event.currentTarget)}
+              >
+                <IconSettingsOutline16 />
+                {portSummary(activeHost)}
+              </button>
+            </div>
+            <div className={styles.rowActions}>
+              <button
+                type="button"
+                className={`${styles.btn} ${styles.btnSoft}`}
+                onClick={() => openWeb(activeHost)}
+              >
+                <IconRightUpOutline14 />
+                {t('lanOpenWeb')}
+              </button>
+              <button
+                type="button"
+                className={styles.btn}
+                disabled={busy !== null}
+                onClick={() => void stopLan()}
+              >
+                {busy === 'stop' ? <span className={styles.spin}><IconRefreshOutline16 /></span> : <IconStopFill16 />}
+                {busy === 'stop' ? t('lanStopping') : t('lanStop')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <SectionHead
+        icon={<IconLinkOutline16 />}
+        title={t('lanAvailableSection')}
+        count={available.length}
+      />
+      {error ? <p className={styles.formError}>{error}</p> : null}
+      {notice ? <p className={styles.formHint}>{notice}</p> : null}
+      <div className={styles.rowList}>
+        {available.map((item) => {
+          const isActive = actualActive && item.address === activeHost
+          const rowBusy = busy === `start:${item.address}` || (isActive && busy === 'restart')
+          return (
+            <div key={item.address} className={styles.rowCard}>
+              <span className={`${styles.statusDot} ${isActive ? styles.statusDotOn : ''}`} />
+              <div className={styles.rowMain}>
+                <div className={styles.rowName}>
+                  {rowLabel(item.address, item.label)}
+                  {isActive ? (
+                    <span className={`${styles.tag} ${styles.tagLocal}`}>{t('lanActiveTag')}</span>
+                  ) : null}
+                </div>
+                <div className={styles.rowSub}>
+                  {item.address === '0.0.0.0' ? t('lanAllInterfacesSub') : t('lanInterfaceSub')}
+                </div>
+              </div>
+              <div className={styles.rowMeta}>
                 <button
                   type="button"
-                  aria-pressed={enabled}
-                  className={`${styles.btn} ${enabled ? styles.btnPrimary : styles.btnSoft}`}
+                  className={`${styles.metaButton} ${styles.summaryAction}`}
+                  title={t('lanPortEditHint')}
+                  aria-label={t('lanPortEditHint')}
+                  onClick={(event) => openPortEditor(item.address, event.currentTarget)}
+                >
+                  <IconSettingsOutline16 />
+                  {portSummary(item.address)}
+                </button>
+              </div>
+              <div className={styles.rowActions}>
+                <button
+                  type="button"
+                  className={`${styles.btn} ${styles.btnSoft}`}
+                  disabled={!isActive}
+                  title={isActive ? t('lanOpenWeb') : t('lanStartFirst')}
+                  onClick={() => openWeb(item.address)}
+                >
+                  <IconRightUpOutline14 />
+                  {t('lanOpenWeb')}
+                </button>
+                <button
+                  type="button"
+                  className={styles.btn}
+                  disabled={busy !== null}
                   onClick={() => {
-                    setEnabled((value) => !value)
-                    setSaved(false)
+                    if (isActive) {
+                      restartLan()
+                    } else {
+                      startRow(item.address)
+                    }
                   }}
                 >
-                  {enabled ? t('lanEnabledStatus') : t('lanDisabledStatus')}
+                  {rowBusy ? (
+                    <span className={styles.spin}><IconRefreshOutline16 /></span>
+                  ) : isActive ? (
+                    <IconRefreshOutline16 />
+                  ) : (
+                    <IconPlayMediaOutline16 />
+                  )}
+                  {rowBusy
+                    ? isActive
+                      ? t('lanRestarting')
+                      : t('lanStarting')
+                    : isActive
+                      ? t('lanRestart')
+                      : t('lanStart')}
                 </button>
               </div>
             </div>
-            <div className={styles.lanRow}>
-              <label className={styles.fieldLabel} htmlFor="lan-host">
-                {t('lanHostLabel')}
-              </label>
-              <div className={styles.lanControl}>
-                <select
-                  id="lan-host"
-                  className={styles.dataSelect}
-                  value={host}
-                  disabled={!enabled}
-                  onChange={(event) => {
-                    setHost(event.target.value)
-                    setSaved(false)
+          )
+        })}
+      </div>
+      <p className={styles.footnote}>{t('lanSectionDescV2')}</p>
+
+      {editing
+        ? createPortal(
+            <div
+              ref={portFloatingRef}
+              className={styles.paramPopover}
+              style={portPosition ?? { top: 0, left: 0, visibility: 'hidden' }}
+            >
+              <div className={styles.popFields}>
+                <div className={styles.popField}>
+                  <span className={styles.popLabelRow}>
+                    <span className={styles.popLabel}>{t('lanPortLabel')}</span>
+                    <span className={styles.popRange}>{t('lanPortRange')}</span>
+                  </span>
+                  <input
+                    className={`${styles.popInput} ${portError ? styles.popInvalid : ''}`}
+                    value={portInput}
+                    inputMode="numeric"
+                    spellCheck={false}
+                    autoFocus
+                    aria-invalid={Boolean(portError)}
+                    onChange={(event) => {
+                      setPortInput(event.target.value)
+                      setPortError(null)
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                        void savePort()
+                      }
+                    }}
+                  />
+                  <p className={styles.toolDesc}>
+                    {t('lanPortPopoverHint', { address: editing.address })}
+                  </p>
+                </div>
+              </div>
+              {portError ? <div className={styles.popError}>{portError}</div> : null}
+              <div className={styles.popFooter}>
+                <button
+                  type="button"
+                  className={styles.popReset}
+                  onClick={() => {
+                    setPortInput(String(config.port))
+                    setPortError(null)
                   }}
                 >
-                  {addresses.map((address) => (
-                    <option key={address} value={address}>
-                      {address}
-                    </option>
-                  ))}
-                  {host && host !== '0.0.0.0' && !addresses.includes(host) ? (
-                    <option value={host}>{host}</option>
-                  ) : null}
-                  <option value="0.0.0.0">{t('lanHostAll')}</option>
-                </select>
+                  {t('resetParameters')}
+                </button>
+                <button
+                  type="button"
+                  className={styles.popPrimary}
+                  disabled={portSaving}
+                  onClick={() => void savePort()}
+                >
+                  {portSaving ? t('lanSaving') : t('save')}
+                </button>
               </div>
-            </div>
-            <div className={styles.lanRow}>
-              <label className={styles.fieldLabel} htmlFor="lan-port">
-                {t('lanPortLabel')}
-              </label>
-              <div className={styles.lanControl}>
-                <input
-                  id="lan-port"
-                  className={styles.input}
-                  type="number"
-                  min={1}
-                  max={65535}
-                  value={port}
-                  disabled={!enabled}
-                  onChange={(event) => {
-                    setPort(event.target.value)
-                    setSaved(false)
-                  }}
-                />
-              </div>
-            </div>
-            <div className={styles.lanFooter}>
-              <button
-                type="button"
-                className={`${styles.btn} ${styles.btnPrimary}`}
-                disabled={saving}
-                onClick={() => void save()}
-              >
-                {saving ? t('lanSaving') : t('lanSave')}
-              </button>
-              {saved ? <span className={styles.lanSaved}>{t('lanSavedHint')}</span> : null}
-            </div>
-            {error ? <p className={styles.formError}>{error}</p> : null}
-            {data ? (
-              <p className={styles.formHint}>
-                {t('lanCurrentHint', {
-                  host: data.current.host,
-                  port: String(data.current.port),
-                })}
-              </p>
-            ) : null}
-          </>
-        )}
-        {loading && error ? <p className={styles.formError}>{error}</p> : null}
-      </div>
+            </div>,
+            document.body
+          )
+        : null}
     </>
   )
 }
