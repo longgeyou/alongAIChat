@@ -1711,3 +1711,73 @@
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+/* ---------- DeepSeek API Key 行内编辑 ---------- */
+.keyEditor {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 1 430px;
+  min-width: 0;
+}
+
+.keyInputWrap {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0 6px 0 11px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 11px;
+  background-color: var(--dsw-specific-input-major);
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.keyInputWrap:focus-within {
+  border-color: var(--dsw-alias-brand-primary);
+  box-shadow: 0 0 0 3px var(--brand-soft);
+}
+
+.keyInput {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+}
+
+.keyInput::placeholder {
+  color: var(--dsw-alias-label-tertiary);
+  letter-spacing: 0.04em;
+}
+
+.keyClear {
+  flex-shrink: 0;
+  height: 26px;
+  padding: 0 7px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--brand-ink);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.keyClear:hover {
+  background-color: var(--dsw-alias-interactive-bg-hover);
+}
+
+.keyClear:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 import { useTranslate } from '../../i18n/index.js'
 import { errorText } from '../../services/backend.js'
 import {
@@ -9,7 +8,6 @@ import {
   type DeepseekConfig,
 } from '../../services/deepseek.js'
 import { setDeepseekDisabled, useSettings } from '../../services/settings.js'
-import { useAnchoredPosition, useDismiss } from '../base/anchored.js'
 import {
   IconCubeOutline16,
   IconRefreshOutline16,
@@ -41,27 +39,9 @@ export const AdminDeepSeek = ({ siderCollapsed = false }: { siderCollapsed?: boo
   const [loadError, setLoadError] = useState<string | null>(null)
   const [toggling, setToggling] = useState(false)
 
-  const [keyOpen, setKeyOpen] = useState(false)
   const [keyInput, setKeyInput] = useState('')
   const [keyError, setKeyError] = useState<string | null>(null)
   const [savingKey, setSavingKey] = useState(false)
-  const {
-    anchorRef: keyAnchorRef,
-    floatingRef: keyFloatingRef,
-    position: keyPosition,
-  } = useAnchoredPosition<HTMLButtonElement, HTMLDivElement>(keyOpen, {
-    side: 'bottom',
-    align: 'start',
-    offset: 8,
-    measureKey: keyError,
-  })
-  useDismiss(keyOpen, [keyAnchorRef, keyFloatingRef], () => {
-    if (savingKey) {
-      return
-    }
-    setKeyOpen(false)
-    setKeyError(null)
-  })
   const inFlightRef = useRef(false)
 
   const refresh = useCallback(async (silent = false) => {
@@ -108,13 +88,6 @@ export const AdminDeepSeek = ({ siderCollapsed = false }: { siderCollapsed?: boo
     }
   }
 
-  const openKey = (anchor: HTMLButtonElement | null) => {
-    keyAnchorRef.current = anchor
-    setKeyInput('')
-    setKeyError(null)
-    setKeyOpen(true)
-  }
-
   const syncKeyState = (next: DeepseekConfig) => {
     useSettings.setState({
       apiKey: next.configured ? next.keyMasked || '*'.repeat(8) : null,
@@ -138,7 +111,7 @@ export const AdminDeepSeek = ({ siderCollapsed = false }: { siderCollapsed?: boo
       setConfig(next)
       syncKeyState(next)
       setKeyInput('')
-      setKeyOpen(false)
+      setKeyError(null)
     } catch (error) {
       setKeyError(errorText(error))
     } finally {
@@ -157,7 +130,7 @@ export const AdminDeepSeek = ({ siderCollapsed = false }: { siderCollapsed?: boo
       setConfig(next)
       syncKeyState(next)
       setKeyInput('')
-      setKeyOpen(false)
+      setKeyError(null)
     } catch (error) {
       setKeyError(errorText(error))
     } finally {
@@ -202,15 +175,6 @@ export const AdminDeepSeek = ({ siderCollapsed = false }: { siderCollapsed?: boo
 
         <div className={styles.toolbar}>
           <div className={styles.toolbarGroup}>
-            <button
-              type="button"
-              className={styles.btn}
-              disabled={disabled || !config}
-              onClick={(event) => openKey(event.currentTarget)}
-            >
-              <IconSettingsOutline16 />
-              {t('deepseekKeySettings')}
-            </button>
             <button
               type="button"
               className={`${styles.btn} ${disabled ? styles.btnSoft : ''}`}
@@ -277,70 +241,43 @@ export const AdminDeepSeek = ({ siderCollapsed = false }: { siderCollapsed?: boo
                     : t('deepseekKeyCardDescUnconfigured')}
                 </div>
               </div>
-              <button
-                type="button"
-                className={styles.btn}
-                onClick={(event) => openKey(event.currentTarget)}
-              >
-                {t('deepseekKeySettings')}
-              </button>
-            </div>
-          </>
-        ) : null}
-
-        {loadError ? <p className={styles.formError}>{loadError}</p> : null}
-      </div>
-
-      {keyOpen
-        ? createPortal(
-            <div
-              ref={keyFloatingRef}
-              className={styles.paramPopover}
-              style={keyPosition ?? { top: 0, left: 0, visibility: 'hidden' }}
-            >
-              <div className={styles.popFields}>
-                <label className={styles.popField}>
-                  <span className={styles.popLabelRow}>
-                    <span className={styles.popLabel}>{t('deepseekKeyLabel')}</span>
-                    <span className={styles.popRange}>{t('deepseekKeyRange')}</span>
-                  </span>
+              <div className={styles.keyEditor}>
+                <div className={styles.keyInputWrap}>
                   <input
-                    className={styles.popInput}
+                    className={styles.keyInput}
                     type="password"
                     value={keyInput}
                     placeholder={
-                      configured && config?.keyMasked ? config.keyMasked : t('deepseekKeyPlaceholder')
+                      configured && config.keyMasked
+                        ? config.keyMasked
+                        : t('deepseekKeyPlaceholder')
                     }
                     spellCheck={false}
                     autoComplete="off"
-                    autoFocus
                     onChange={(event) => {
                       setKeyInput(event.target.value)
                       setKeyError(null)
                     }}
                     onKeyDown={(event) => {
-                      if (event.key === 'Enter') {
+                      if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
                         void saveKey()
                       }
                     }}
                   />
-                </label>
-              </div>
-              {keyError ? <div className={styles.popError}>{keyError}</div> : null}
-              <div className={styles.popFooter}>
-                {configured ? (
-                  <button
-                    type="button"
-                    className={styles.popReset}
-                    disabled={savingKey}
-                    onClick={() => void clearKey()}
-                  >
-                    {t('deepseekKeyClear')}
-                  </button>
-                ) : null}
+                  {configured ? (
+                    <button
+                      type="button"
+                      className={styles.keyClear}
+                      disabled={savingKey}
+                      onClick={() => void clearKey()}
+                    >
+                      {t('deepseekKeyClear')}
+                    </button>
+                  ) : null}
+                </div>
                 <button
                   type="button"
-                  className={styles.popPrimary}
+                  className={`${styles.btn} ${styles.btnPrimary}`}
                   disabled={savingKey}
                   onClick={() => void saveKey()}
                 >
@@ -348,10 +285,14 @@ export const AdminDeepSeek = ({ siderCollapsed = false }: { siderCollapsed?: boo
                   {savingKey ? t('deepseekKeyVerifying') : t('deepseekKeySave')}
                 </button>
               </div>
-            </div>,
-            document.body
-          )
-        : null}
+            </div>
+            {keyError ? <p className={styles.formError}>{keyError}</p> : null}
+          </>
+        ) : null}
+
+        {loadError ? <p className={styles.formError}>{loadError}</p> : null}
+      </div>
+
     </div>
   )
 }

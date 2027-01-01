@@ -102,6 +102,8 @@ async def proxy_messages(request: Request) -> Response:
         **_auth_headers(secret["apiKey"], beta=True),
         "Content-Type": request.headers.get("content-type", "application/json"),
         "Accept": request.headers.get("accept", "text/event-stream"),
+        # 上游若按 gzip 压缩，转发时会保留压缩内容但没有 Content-Encoding，前端无法解析
+        "Accept-Encoding": "identity",
     }
 
     client = httpx.AsyncClient(timeout=TIMEOUT)
@@ -122,7 +124,8 @@ async def proxy_messages(request: Request) -> Response:
 
     async def stream_body():
         try:
-            async for chunk in upstream.aiter_raw():
+            # 使用解码后的字节流，兼容上游压缩响应
+            async for chunk in upstream.aiter_bytes():
                 if chunk:
                     yield chunk
         finally:

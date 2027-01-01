@@ -134,7 +134,10 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
     side: 'top',
     align: 'end',
     offset: 8,
-    measureKey: modelMenuView,
+    // 本地模型子菜单从加载态切换为列表时高度会变化，需在绘制前同步重新测量，避免位置闪动
+    measureKey: `${modelMenuView}:${localLoading ? 'loading' : 'ready'}:${
+      localOverview ? `${localOverview.online ? 'online' : 'offline'}:${localOverview.models.length}` : 'none'
+    }`,
   })
   const closeModelMenu = () => {
     setModelMenuOpen(false)
